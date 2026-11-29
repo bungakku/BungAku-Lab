@@ -51,7 +51,7 @@ version_ge() { [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ];
 # Read one key from a target's target.json: target_get <target> <jq-ish path as php expr>
 # Uses PHP so no jq dependency. Example: target_get bungaku-theme '["slug"]'
 target_dir()  { [ -d "$LAB_ROOT/targets/$1" ] || die "unknown target '$1' (see: ls targets/)"; echo "$LAB_ROOT/targets/$1"; }
-target_json() { echo "$(target_dir "$1")/target.json"; }
+target_json() { local d; d="$(target_dir "$1")" || exit 1; echo "$d/target.json"; }
 target_get() {
   php -r '$j=json_decode(file_get_contents($argv[1]),true); $v=$j; foreach(array_filter(explode(".",$argv[2]),"strlen") as $k){ if(!is_array($v)||!array_key_exists($k,$v)){ exit(3);} $v=$v[$k]; } echo is_scalar($v)?$v:json_encode($v);' "$(target_json "$1")" "$2"
 }
