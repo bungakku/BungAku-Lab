@@ -1,5 +1,7 @@
 # Lane A: BungAku-Lab on GitHub Actions. Run it by hand (Actions > lab > Run workflow) before publishing a release,
-# or leave the weekly schedule on to learn early when a new WordPress or PHP breaks the theme.
+# or leave the weekly schedule on to learn early when a new WordPress or PHP breaks a released version.
+# The scheduled run (the canary) tests the latest release of every target under targets/ and opens an issue here when it fails.
+# The matrix, the steps and the report live in check.yml, the reusable workflow the project repositories call too.
 name: lab
 
 on:
@@ -17,6 +19,10 @@ on:
       wp:
         description: WordPress version (empty = versions.env, or "trunk")
         default: ""
+      notify:
+        description: Open an issue in this repository if the run fails (the weekly run always does)
+        type: boolean
+        default: false
   schedule:
     - cron: "17 3 * * 1"   # Mondays 03:17 UTC
 
@@ -24,73 +30,64 @@ concurrency:
   group: lab-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
-  check:
-    name: PHP ${{ matrix.php }} / WP ${{ matrix.wp || 'pinned' }}
+  targets:
+    name: targets
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    continue-on-error: ${{ matrix.experimental == true }}
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        env:
+          EVENT: ${{ github.event_name }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          if [ "$EVENT" = schedule ]; then
+            list="$(for d in targets/*/; do n="$(basename "$d")"; case "$n" in _*) continue ;; esac; [ -f "${d}target.json" ] && printf '%s\n' "$n"; done | jq -R . | jq -sc .)"
+          else
+            list="$(jq -nc --arg t "${TARGET:-bungaku-theme}" '[$t]')"
+          fi
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+          echo "$list"
+
+  check:
+    name: check ${{ matrix.target }}
+    needs: targets
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { php: "8.3", wp: "" }
-          - { php: "8.4", wp: "" }
-          - { php: "8.1", wp: "" }
-          - { php: "8.3", wp: "trunk", experimental: true }
-          - { php: "7.4", wp: "", experimental: true }
-          # Floor: the oldest WordPress the theme declares (readme.txt "Requires at least: 5.0") on the newest PHP it runs on. Chromium only.
-          - { php: "7.3", wp: "5.0", browsers: "chromium", experimental: true }
-    services:
-      db:
-        image: mariadb:10.11
-        env:
-          MARIADB_ROOT_PASSWORD: root
-          MARIADB_DATABASE: wp
-          MARIADB_USER: wp
-          MARIADB_PASSWORD: wp
-        ports: ["3306:3306"]
-        options: >-
-          --health-cmd="healthcheck.sh --connect --innodb_initialized"
-          --health-interval=5s --health-timeout=5s --health-retries=20
-    env:
-      DB_MODE: external
-      DB_HOST: 127.0.0.1
-      DB_PORT: "3306"
-      DB_ROOT_USER: root
-      DB_ROOT_PASS: root
-      LAB_BROWSERS: ${{ matrix.browsers || 'chromium,firefox,webkit' }}
-      TARGET: ${{ inputs.target || 'bungaku-theme' }}
-      REF: ${{ inputs.ref || 'latest' }}
-      BASE: ${{ inputs.base || '' }}
-      WP_VERSION_INPUT: ${{ matrix.wp || inputs.wp || '' }}
+        target: ${{ fromJSON(needs.targets.outputs.list) }}
+    uses: ./.github/workflows/check.yml
+    with:
+      target: ${{ matrix.target }}
+      mode: ${{ github.event_name == 'schedule' && 'canary' || 'release' }}
+      ref: ${{ inputs.ref || 'latest' }}
+      base-tag: ${{ inputs.base || '' }}
+      wp: ${{ inputs.wp || '' }}
+      report-name: lab-report-${{ matrix.target }}
+
+  notify:
+    name: notify
+    needs: check
+    if: ${{ always() && needs.check.result == 'failure' && (github.event_name == 'schedule' || inputs.notify) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: shivammathur/setup-php@v2
-        with:
-          php-version: ${{ matrix.php }}
-          extensions: mbstring, mysqli, dom, curl, zip, gd, intl, exif, fileinfo
-          coverage: none
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-      - run: npm ci
-      - name: Browsers
-        run: npx playwright install --with-deps ${LAB_BROWSERS//,/ }
-      - name: Install lab
+      - name: Open or update the failure issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
         run: |
-          [ -n "$WP_VERSION_INPUT" ] && export WP_VERSION="$WP_VERSION_INPUT"
-          bin/lab install --no-browsers
-      - name: Check
-        run: |
-          args=()
-          [ -n "$BASE" ] && args+=(--base "$BASE")
-          bin/lab check "$TARGET" "$REF" "${args[@]}"
-      - name: Upload reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: lab-reports-php${{ matrix.php }}-wp${{ matrix.wp || 'pinned' }}
-          path: .lab/reports
-          retention-days: 14
+          title="Lab run failed"
+          body="The ${EVENT} run failed: ${RUN_URL}. The merged report of each target is the lab-report-<target> artifact of the run (kept 90 days)."
+          n="$(gh issue list --repo "$REPO" --state open --search "\"$title\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$n" ]; then gh issue comment "$n" --repo "$REPO" --body "$body"
+          else gh issue create --repo "$REPO" --title "$title" --body "$body"; fi

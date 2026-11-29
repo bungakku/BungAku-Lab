@@ -1,0 +1,141 @@
+# Self-test of the release gate: proves that check.yml and verify.yml PASS on a good release and FAIL on bad ones.
+# Run it by hand (Actions > selftest > Run workflow) before moving the pin of any project to a new lab version.
+# It builds the theme zip the way the theme's release-zip.yml does, then plants faults in copies of it:
+#   good     the real zip                   gate passes (static, php, browser, parity against the previous release, drift)
+#   static   wrong text domain in a file    gate must fail in the static suite
+#   drift    one extra file in the zip      gate must fail in the drift suite (zip differs from the lab build of its source)
+#   verify   the published release against a different zip    verification must fail (not the artifact that passed the gate)
+#   verify   the published release against its own zip        verification must pass
+# A "bad" job is green only when the gate rejects the zip (the expect-failure input of check.yml and verify.yml).
+name: selftest
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published BungAku-Theme release to use
+        default: v1.8.0
+      base:
+        description: Previous BungAku-Theme release (base of the parity suite)
+        default: v1.7.99
+
+concurrency:
+  group: selftest-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  artifacts:
+    name: build good and faulty zips
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the theme at the tag
+        uses: actions/checkout@v4
+        with:
+          repository: bungakku/BungAku-Theme
+          ref: ${{ inputs.tag }}
+          path: theme
+      - name: Build the zip like release-zip.yml
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          cd theme
+          number="${TAG#v}"
+          mkdir -p build/bungaku-theme
+          rsync -a \
+            --exclude='.git' --exclude='.github' --exclude='.gitignore' --exclude='.distignore' \
+            --exclude='README.md' --exclude='theme_file-structure.txt' --exclude='node_modules' \
+            --exclude='*.zip' --exclude='build' \
+            ./ build/bungaku-theme/
+          sed -i "s/^Version:.*/Version: ${number}/" build/bungaku-theme/style.css
+          [ -f build/bungaku-theme/readme.txt ] && sed -i "s/^Stable tag:.*/Stable tag: ${number}/" build/bungaku-theme/readme.txt
+          (cd build && zip -rq "bungaku-theme-${TAG}.zip" bungaku-theme)
+          mkdir -p ../out/good ../out/static ../out/drift
+          cp "build/bungaku-theme-${TAG}.zip" ../out/good/
+      - name: Plant the faults
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          cd out
+          mkdir x && unzip -q "good/bungaku-theme-${TAG}.zip" -d x
+          printf "\nfunction lab_selftest_fault() { return __( 'Lab selftest', 'lab-wrong-domain' ); }\n" >> x/bungaku-theme/functions.php
+          (cd x && zip -rq "../static/bungaku-theme-${TAG}.zip" bungaku-theme)
+          printf "x\n" > x/bungaku-theme/lab-selftest-extra.txt
+          sed -i '/lab_selftest_fault/d' x/bungaku-theme/functions.php
+          (cd x && zip -rq "../drift/bungaku-theme-${TAG}.zip" bungaku-theme)
+          # the drift zip must differ from the good one only by the extra file (functions.php is restored)
+          unzip -q "good/bungaku-theme-${TAG}.zip" -d y && diff -r y x | sed 's/^/  /'; true
+      - uses: actions/upload-artifact@v4
+        with: { name: selftest-good, path: out/good, retention-days: 3 }
+      - uses: actions/upload-artifact@v4
+        with: { name: selftest-static, path: out/static, retention-days: 3 }
+      - uses: actions/upload-artifact@v4
+        with: { name: selftest-drift, path: out/drift, retention-days: 3 }
+
+  good:
+    name: gate passes on the real zip
+    needs: artifacts
+    uses: ./.github/workflows/check.yml
+    with:
+      target: bungaku-theme
+      mode: pr
+      checkout: true
+      source-repository: bungakku/BungAku-Theme
+      source-ref: ${{ inputs.tag }}
+      ref: ${{ inputs.tag }}
+      zip-artifact: selftest-good
+      base-tag: ${{ inputs.base }}
+      report-name: selftest-good
+
+  bad-static:
+    name: gate rejects a wrong text domain
+    needs: artifacts
+    uses: ./.github/workflows/check.yml
+    with:
+      target: bungaku-theme
+      mode: pr
+      checkout: true
+      source-repository: bungakku/BungAku-Theme
+      source-ref: ${{ inputs.tag }}
+      ref: ${{ inputs.tag }}
+      zip-artifact: selftest-static
+      report-name: selftest-static
+      expect-failure: static
+
+  bad-drift:
+    name: gate rejects a zip that differs from its source
+    needs: artifacts
+    uses: ./.github/workflows/check.yml
+    with:
+      target: bungaku-theme
+      mode: pr
+      checkout: true
+      source-repository: bungakku/BungAku-Theme
+      source-ref: ${{ inputs.tag }}
+      ref: ${{ inputs.tag }}
+      zip-artifact: selftest-drift
+      report-name: selftest-drift
+      expect-failure: drift
+
+  verify-good:
+    name: verification passes on the published release
+    needs: artifacts
+    uses: ./.github/workflows/verify.yml
+    with:
+      target: bungaku-theme
+      tag: ${{ inputs.tag }}
+      zip-artifact: selftest-good
+      source-repository: bungakku/BungAku-Theme
+
+  verify-bad:
+    name: verification rejects a zip that is not the published one
+    needs: artifacts
+    uses: ./.github/workflows/verify.yml
+    with:
+      target: bungaku-theme
+      tag: ${{ inputs.tag }}
+      zip-artifact: selftest-static
+      source-repository: bungakku/BungAku-Theme
+      expect-failure: true

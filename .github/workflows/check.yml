@@ -1,0 +1,274 @@
+# Reusable workflow: run the lab against ONE project, from that project's own repository.
+#
+# Call it from a project repo, pinned to a full commit SHA of BungAku-Lab (see README, "Connecting a project repository"):
+#   uses: bungakku/BungAku-Lab/.github/workflows/check.yml@<40-hex SHA> # vX.Y.Z
+#
+# What is tested is chosen by the inputs:
+#   pull request     checkout: true                                          the PR's code, built with the target's build rules
+#   release gate     checkout: true, zip-artifact: <name>, ref: <tag>,       the real zip (artifact of an earlier job), compared
+#                    base-tag: <previous tag>                                with the lab build of its source and with the previous release
+#   lab-built tag    ref: <tag | latest>                                     the lab clones the target's repo itself (manual runs, canary)
+# `mode` only picks the CI matrix (bin/lab plan): pr, release or canary.
+name: check
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: Target under targets/ in the lab
+        type: string
+        required: true
+      mode:
+        description: One of pr, release or canary. Picks the CI matrix, see bin/lab plan.
+        type: string
+        default: pr
+      ref:
+        description: Release tag (or latest). Names the version under test; with no checkout and no zip-artifact the lab builds it from git.
+        type: string
+        default: ""
+      checkout:
+        description: Check out the calling repository as the project source (the PR, or the tag)
+        type: boolean
+        default: false
+      source-repository:
+        description: Test only. Check out this repository instead of the calling one.
+        type: string
+        default: ""
+      source-ref:
+        description: Ref of the project to check out. Default is the ref that triggered the caller.
+        type: string
+        default: ""
+      zip-artifact:
+        description: Name of an artifact in this run that holds the release zip (exactly one .zip)
+        type: string
+        default: ""
+      base-tag:
+        description: Previous release tag. Its zip asset is the base of the parity suite, with the git tag as fallback. Empty means no parity.
+        type: string
+        default: ""
+      allow:
+        description: Parity allow file, a path inside the project checkout. Default is expected/TARGET/parity-allow-LABEL.json in the lab.
+        type: string
+        default: ""
+      wp:
+        description: Force one WordPress version for every job (empty = the matrix decides)
+        type: string
+        default: ""
+      report-name:
+        description: Artifact name for the merged report; must be unique when the workflow is called more than once in a run
+        type: string
+        default: lab-report
+      expect-failure:
+        description: Test only. The word any, or a suite name (static, php, browser, parity, drift) that must FAIL. The job then passes only if it does.
+        type: string
+        default: ""
+    outputs:
+      result:
+        description: pass or fail (mandatory jobs only; experimental jobs never decide)
+        value: ${{ jobs.report.outputs.result }}
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      # job.workflow_sha is the lab commit this workflow was called at, so the lab code always matches the pinned reference.
+      - name: Check out the lab
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+      - name: CI matrix
+        id: plan
+        env:
+          TARGET: ${{ inputs.target }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          matrix="$(bin/lab plan "$TARGET" "$MODE")"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "$matrix"
+
+  check:
+    name: PHP ${{ matrix.php }} / WP ${{ matrix.wp || 'pinned' }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: ${{ matrix.experimental == true }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    services:
+      db:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: wp
+          MARIADB_USER: wp
+          MARIADB_PASSWORD: wp
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      DB_MODE: external
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_ROOT_USER: root
+      DB_ROOT_PASS: root
+      LAB_BROWSERS: ${{ matrix.browsers || 'chromium,firefox,webkit' }}
+      LAB_JOB_NAME: PHP ${{ matrix.php }} / WP ${{ matrix.wp || 'pinned' }}
+      LAB_EXPERIMENTAL: ${{ matrix.experimental == true }}
+    defaults:
+      run:
+        working-directory: lab
+    steps:
+      - name: Check out the lab
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: lab
+      - name: Check out the project
+        if: ${{ inputs.checkout }}
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.source-repository || github.repository }}
+          ref: ${{ inputs.source-ref }}
+          path: project
+      - name: Download the release artifact
+        if: ${{ inputs.zip-artifact != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.zip-artifact }}
+          path: artifact
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, mysqli, dom, curl, zip, gd, intl, exif, fileinfo
+          coverage: none
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: lab/package-lock.json
+      - run: npm ci
+      - name: Browsers
+        run: npx playwright install --with-deps ${LAB_BROWSERS//,/ }
+      - name: Install lab
+        env:
+          WP_VERSION_INPUT: ${{ matrix.wp || inputs.wp }}
+        run: |
+          [ -n "$WP_VERSION_INPUT" ] && export WP_VERSION="$WP_VERSION_INPUT"
+          bin/lab install --no-browsers
+      - name: Previous release zip
+        id: base
+        if: ${{ inputs.base-tag != '' }}
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_TAG: ${{ inputs.base-tag }}
+          REPO: ${{ inputs.source-repository || github.repository }}
+        run: |
+          mkdir -p base
+          gh release download "$BASE_TAG" --repo "$REPO" --pattern '*.zip' --dir base 2>/dev/null || true
+          shopt -s nullglob; zips=(base/*.zip)
+          if [ "${#zips[@]}" = 1 ]; then echo "zip=$PWD/${zips[0]}" >> "$GITHUB_OUTPUT"
+          else echo "::warning::$REPO release $BASE_TAG has no single .zip asset; the lab builds the base from the git tag instead (public repositories only)"; fi
+      - name: Check
+        id: lab
+        continue-on-error: ${{ inputs.expect-failure != '' }}
+        env:
+          TARGET: ${{ inputs.target }}
+          REF: ${{ inputs.ref }}
+          CHECKOUT: ${{ inputs.checkout }}
+          ARTIFACT: ${{ inputs.zip-artifact }}
+          BASE_TAG: ${{ inputs.base-tag }}
+          BASE_ZIP: ${{ steps.base.outputs.zip }}
+          ALLOW: ${{ inputs.allow }}
+        run: |
+          ref="$REF"
+          [ -z "$ref" ] && [ "$CHECKOUT" != true ] && [ -z "$ARTIFACT" ] && ref=latest
+          cmd=(bin/lab check "$TARGET"); [ -n "$ref" ] && cmd+=("$ref")
+          if [ -n "$ARTIFACT" ]; then
+            shopt -s nullglob; zips=("$GITHUB_WORKSPACE"/artifact/*.zip)
+            [ "${#zips[@]}" = 1 ] || { echo "::error::artifact $ARTIFACT must hold exactly one .zip, found ${#zips[@]}"; exit 1; }
+            cmd+=(--zip "${zips[0]}")
+          fi
+          [ "$CHECKOUT" = true ] && cmd+=(--src "$GITHUB_WORKSPACE/project")
+          if [ -n "$BASE_ZIP" ]; then cmd+=(--base-zip "$BASE_ZIP" --base-label "$BASE_TAG")
+          elif [ -n "$BASE_TAG" ]; then cmd+=(--base "$BASE_TAG"); fi
+          [ -n "$ALLOW" ] && cmd+=(--allow "$GITHUB_WORKSPACE/project/$ALLOW")
+          echo "${cmd[*]}"
+          "${cmd[@]}"
+      - name: Expected failure (self-test only)
+        if: ${{ inputs.expect-failure != '' }}
+        env:
+          EXPECT: ${{ inputs.expect-failure }}
+          OUTCOME: ${{ steps.lab.outcome }}
+        run: |
+          [ "$OUTCOME" = failure ] || { echo "::error::the check was expected to fail ($EXPECT) but its outcome is $OUTCOME"; exit 1; }
+          [ "$EXPECT" = any ] && { echo "failed, as expected"; exit 0; }
+          php -r '$r=json_decode(file_get_contents(".lab/reports/report.json"),true);
+            foreach($r["suites"] as $s){ if($s["name"]===$argv[1]){ if($s["result"]==="fail"){ echo "suite ".$argv[1]." failed, as expected\n"; exit(0);} fwrite(STDERR,"suite ".$argv[1]." did not fail\n"); exit(1);} }
+            fwrite(STDERR,"suite ".$argv[1]." did not run\n"); exit(1);' "$EXPECT"
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.report-name }}-full-php${{ matrix.php }}-wp${{ matrix.wp || 'pinned' }}
+          path: lab/.lab/reports
+          retention-days: 14
+      - name: Upload report.json
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.report-name }}-json-php${{ matrix.php }}-wp${{ matrix.wp || 'pinned' }}
+          path: lab/.lab/reports/report.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+  report:
+    name: report
+    needs: [plan, check]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    outputs:
+      result: ${{ steps.merge.outputs.result }}
+    steps:
+      - name: Check out the lab
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+      - name: Download the job reports
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ inputs.report-name }}-json-*
+          path: reports
+      - name: Merge
+        id: merge
+        run: |
+          mkdir -p reports out
+          php tests/report/merge.php reports out
+          cat out/lab-report.md >> "$GITHUB_STEP_SUMMARY"
+          echo "result=$(php -r 'echo json_decode(file_get_contents("out/lab-report.json"),true)["result"];')" >> "$GITHUB_OUTPUT"
+      - name: Keep the report (90 days)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.report-name }}
+          path: out/
+          retention-days: 90
