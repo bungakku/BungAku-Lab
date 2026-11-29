@@ -334,6 +334,8 @@ jobs:
 
   verify:
     needs: [build, publish]
+    # runs after every publish, also an advisory one (the implicit success() would skip it when the gate had failed)
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     uses: ./.github/workflows/verify.yml
     with:
       target: bungaku-theme
@@ -401,8 +403,12 @@ jobs:
           rel=""; have=no   # on a 404 gh prints the error JSON, so go by the exit status, not by the output
           if out="$(gh api "repos/$REPO/releases/tags/$TAG" 2> /dev/null)"; then rel="$out"; have=yes; fi
           pj="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --paginate --jq '.jobs[] | select(.name=="publish") | .id' | head -1)"
-          warn=no
-          if [ -n "$pj" ] && gh api "repos/$REPO/actions/jobs/$pj/logs" 2>/dev/null | grep -q 'Published without a passing gate'; then warn=yes; fi
+          warn=no; logread=no
+          if [ -n "$pj" ] && gh api "repos/$REPO/actions/jobs/$pj/logs" > publish.log 2> /dev/null && grep -q 'Name the report after the release' publish.log; then
+            logread=yes   # a log we could read at all (the warning check below is meaningless otherwise)
+            if grep -q 'Published without a passing gate' publish.log; then warn=yes; fi
+          fi
+          if [ "$pub_x" = success ]; then check "publish log could be read" yes "$logread"; fi
           if [ "$pub_x" = success ]; then
             [ "$have" = yes ] || { echo "FAIL  no release $TAG exists although publish ran"; fail=1; }
             names="$(jq -r '.assets[].name' <<< "$rel" | sort | tr '\n' ' ')"

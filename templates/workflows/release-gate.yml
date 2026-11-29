@@ -119,6 +119,8 @@ jobs:
 
   verify:
     needs: [build, publish]
+    # runs after every publish, also an advisory one (the implicit success() would skip it when the gate had failed)
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     uses: bungakku/BungAku-Lab/.github/workflows/verify.yml@REPLACE_WITH_LAB_SHA # vX.Y.Z
     with:
       target: my-project
