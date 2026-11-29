@@ -398,12 +398,13 @@ jobs:
           check "publish job" "$pub_x" "$R_PUBLISH"
           check "verify job" "$ver_x" "$R_VERIFY"
           # what is really in the repository
-          rel="$(gh api "repos/$REPO/releases/tags/$TAG" 2>/dev/null || true)"
+          rel=""; have=no   # on a 404 gh prints the error JSON, so go by the exit status, not by the output
+          if out="$(gh api "repos/$REPO/releases/tags/$TAG" 2> /dev/null)"; then rel="$out"; have=yes; fi
           pj="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --paginate --jq '.jobs[] | select(.name=="publish") | .id' | head -1)"
           warn=no
           if [ -n "$pj" ] && gh api "repos/$REPO/actions/jobs/$pj/logs" 2>/dev/null | grep -q 'Published without a passing gate'; then warn=yes; fi
           if [ "$pub_x" = success ]; then
-            [ -n "$rel" ] || { echo "FAIL  no release $TAG exists although publish ran"; fail=1; }
+            [ "$have" = yes ] || { echo "FAIL  no release $TAG exists although publish ran"; fail=1; }
             names="$(jq -r '.assets[].name' <<< "$rel" | sort | tr '\n' ' ')"
             check "release assets (exactly one zip plus the report)" "bungaku-theme-$TAG.zip lab-report-$TAG.json " "$names"
             mkdir -p pub && gh release download "$TAG" --repo "$REPO" --dir pub
@@ -412,7 +413,8 @@ jobs:
             check "result inside the attached report" "$rep_x" "$(jq -r .result "pub/lab-report-$TAG.json")"
             if [ "$gate_x" = success ]; then check "advisory warning in the publish log" no "$warn"; else check "advisory warning in the publish log" yes "$warn"; fi
           else
-            if [ -z "$rel" ]; then echo "ok    no release $TAG exists"; else echo "FAIL  a release $TAG exists although nothing may be published"; fail=1; fi
+            if [ "$have" = no ]; then echo "ok    no release $TAG exists"; else echo "FAIL  a release $TAG exists although nothing may be published"; fail=1; fi
+            if gh api "repos/$REPO/git/ref/tags/$TAG" > /dev/null 2>&1; then echo "FAIL  a tag $TAG exists although nothing may be published"; fail=1; else echo "ok    no tag $TAG exists"; fi
             check "advisory warning in the publish log" no "$warn"
           fi
           exit "$fail"
