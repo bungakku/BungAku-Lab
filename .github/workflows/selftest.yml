@@ -362,6 +362,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
     steps:
       - uses: actions/download-artifact@v4
         continue-on-error: true
@@ -402,13 +403,16 @@ jobs:
           # what is really in the repository
           rel=""; have=no   # on a 404 gh prints the error JSON, so go by the exit status, not by the output
           if out="$(gh api "repos/$REPO/releases/tags/$TAG" 2> /dev/null)"; then rel="$out"; have=yes; fi
-          pj="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --paginate --jq '.jobs[] | select(.name=="publish") | .id' | head -1)"
-          warn=no; logread=no
-          if [ -n "$pj" ] && gh api "repos/$REPO/actions/jobs/$pj/logs" > publish.log 2> /dev/null && grep -q 'Name the report after the release' publish.log; then
-            logread=yes   # a log we could read at all (the warning check below is meaningless otherwise)
-            if grep -q 'Published without a passing gate' publish.log; then warn=yes; fi
+          # the warning of the publish job: the log of a running workflow cannot be downloaded yet, so use the step conclusion
+          # (the "say so" step runs only when the gate did not pass) and the annotation text that step creates
+          jobs_json="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --paginate)"
+          pj="$(jq -r '.jobs[] | select(.name=="publish") | .id' <<< "$jobs_json" | sed -n 1p)"
+          step_c="$(jq -r '.jobs[] | select(.name=="publish") | .steps[]? | select(.name=="Say so when the gate was bypassed") | .conclusion' <<< "$jobs_json" | sed -n 1p)"
+          warn=no; anns_ok=no
+          if [ -n "$pj" ] && gh api "repos/$REPO/check-runs/$pj/annotations" --jq '.[].message' > anns.txt 2> /dev/null; then
+            anns_ok=yes
+            if grep -q 'Published without a passing gate (advisory mode)' anns.txt; then warn=yes; fi
           fi
-          if [ "$pub_x" = success ]; then check "publish log could be read" yes "$logread"; fi
           if [ "$pub_x" = success ]; then
             [ "$have" = yes ] || { echo "FAIL  no release $TAG exists although publish ran"; fail=1; }
             names="$(jq -r '.assets[].name' <<< "$rel" | sort | tr '\n' ' ')"
@@ -417,11 +421,14 @@ jobs:
             if cmp -s "pub/bungaku-theme-$TAG.zip" "gated/bungaku-theme-$TAG.zip"; then echo "ok    the published zip is byte-identical to the gated artifact"; else echo "FAIL  the published zip differs from the gated artifact"; fail=1; fi
             if [ "$FAULT" = none ]; then rep_x=pass; else rep_x=fail; fi
             check "result inside the attached report" "$rep_x" "$(jq -r .result "pub/lab-report-$TAG.json")"
-            if [ "$gate_x" = success ]; then check "advisory warning in the publish log" no "$warn"; else check "advisory warning in the publish log" yes "$warn"; fi
+            if [ "$gate_x" = success ]; then bypass_x=skipped; else bypass_x=success; fi
+            check "bypass step of the publish job" "$bypass_x" "$step_c"
+            check "annotations of the publish job could be read" yes "$anns_ok"
+            if [ "$gate_x" = success ]; then check "advisory warning on the publish job" no "$warn"; else check "advisory warning on the publish job" yes "$warn"; fi
           else
             if [ "$have" = no ]; then echo "ok    no release $TAG exists"; else echo "FAIL  a release $TAG exists although nothing may be published"; fail=1; fi
             if gh api "repos/$REPO/git/ref/tags/$TAG" > /dev/null 2>&1; then echo "FAIL  a tag $TAG exists although nothing may be published"; fail=1; else echo "ok    no tag $TAG exists"; fi
-            check "advisory warning in the publish log" no "$warn"
+            check "advisory warning on the publish job" no "$warn"
           fi
           exit "$fail"
 
