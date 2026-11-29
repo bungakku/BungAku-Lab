@@ -25,7 +25,11 @@ on:
         type: string
         default: ""
       source-repository:
-        description: Test only. Verify a release of this repository instead of the calling one.
+        description: Test only. Check out the project from this repository instead of the calling one (and verify its release unless release-repository is set).
+        type: string
+        default: ""
+      release-repository:
+        description: Test only. Read the release from this repository (default is source-repository, then the calling one). The release self-test publishes in the lab while the project source lives in BungAku-Theme.
         type: string
         default: ""
       expect-failure:
@@ -75,7 +79,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TARGET: ${{ inputs.target }}
           TAG: ${{ inputs.tag }}
-          REPO: ${{ inputs.source-repository || github.repository }}
+          REPO: ${{ inputs.release-repository || inputs.source-repository || github.repository }}
           ARTIFACT: ${{ inputs.zip-artifact }}
         run: |
           gh release view "$TAG" --repo "$REPO" --json assets > "$RUNNER_TEMP/assets.json"
