@@ -264,7 +264,7 @@ jobs:
         run: |
           mkdir -p reports out
           php tests/report/merge.php reports out
-          cat out/lab-report.md >> "$GITHUB_STEP_SUMMARY"
+          tee -a "$GITHUB_STEP_SUMMARY" < out/lab-report.md
           echo "result=$(php -r 'echo json_decode(file_get_contents("out/lab-report.json"),true)["result"];')" >> "$GITHUB_OUTPUT"
       - name: Keep the report (90 days)
         uses: actions/upload-artifact@v4

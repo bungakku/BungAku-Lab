@@ -32,6 +32,10 @@ on:
         description: Test only. When true the job passes only if the verification FAILS.
         type: boolean
         default: false
+      expect-message:
+        description: Test only. With expect-failure, the failure output must contain this text.
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -85,11 +89,16 @@ jobs:
             [ "${#gated[@]}" = 1 ] || { echo "::error::artifact $ARTIFACT must hold exactly one .zip"; exit 1; }
             args+=(--expect-sha256 "$(sha256sum "${gated[0]}" | cut -d' ' -f1)")
           fi
-          lab/bin/lab verify "$TARGET" "$TAG" "${args[@]}"
+          lab/bin/lab verify "$TARGET" "$TAG" "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/verify.log"
+          exit "${PIPESTATUS[0]}"
       - name: Expected failure (self-test only)
         if: ${{ inputs.expect-failure }}
         env:
           OUTCOME: ${{ steps.verify.outcome }}
+          MESSAGE: ${{ inputs.expect-message }}
         run: |
           [ "$OUTCOME" = failure ] || { echo "::error::the verification was expected to fail but its outcome is $OUTCOME"; exit 1; }
+          if [ -n "$MESSAGE" ]; then
+            grep -qF -- "$MESSAGE" "$RUNNER_TEMP/verify.log" || { echo "::error::it failed, but not for the expected reason (missing: $MESSAGE)"; exit 1; }
+          fi
           echo "failed, as expected"

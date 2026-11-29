@@ -5,7 +5,8 @@
 #   static   wrong text domain in a file    gate must fail in the static suite
 #   drift    one extra file in the zip      gate must fail in the drift suite (zip differs from the lab build of its source)
 #   verify   the published release against a different zip    verification must fail (not the artifact that passed the gate)
-#   verify   the published release against its own zip        verification must pass
+#   verify   the published release itself                      verification must pass (one .zip asset, equal to the lab build of the tag;
+#            the byte-identity check needs the very file that was published, so it is proved in the release workflow, not here)
 # A "bad" job is green only when the gate rejects the zip (the expect-failure input of check.yml and verify.yml).
 name: selftest
 
@@ -126,7 +127,6 @@ jobs:
     with:
       target: bungaku-theme
       tag: ${{ inputs.tag }}
-      zip-artifact: selftest-good
       source-repository: bungakku/BungAku-Theme
 
   verify-bad:
@@ -139,3 +139,4 @@ jobs:
       zip-artifact: selftest-static
       source-repository: bungakku/BungAku-Theme
       expect-failure: true
+      expect-message: is not the artifact that passed the gate
