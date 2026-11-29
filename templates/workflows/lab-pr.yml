@@ -1,0 +1,23 @@
+# BungAku-Lab check for pull requests of this repository.
+# Copy to .github/workflows/lab.yml, set `target` to the project's folder name under targets/ in the lab, then pin the lab
+# to a release of it:   bin/pin-lab vX.Y.Z .github/workflows/lab.yml     (see the lab README, "Connecting a project repository")
+name: lab
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: lab-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lab:
+    uses: bungakku/BungAku-Lab/.github/workflows/check.yml@REPLACE_WITH_LAB_SHA # vX.Y.Z
+    with:
+      target: my-project
+      mode: pr
+      checkout: true

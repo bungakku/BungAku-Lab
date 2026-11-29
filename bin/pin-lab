@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Pin the BungAku-Lab references of a project's workflows to a full commit SHA (the controlled way to adopt a new lab version).
+#   bin/pin-lab <tag> <workflow.yml>...      resolve the tag to its commit and rewrite every lab reference in the files
+#   bin/pin-lab --sha <40-hex> <file>...     pin this commit (a commit that has no tag yet)
+#   bin/pin-lab --check <file>...            exit 1 unless every lab reference is pinned to a 40-hex SHA
+# Only the `uses: bungakku/BungAku-Lab/.github/workflows/<name>@<ref>` lines change; the comment after the SHA names the tag.
+set -uo pipefail
+REMOTE="${LAB_PIN_REMOTE:-https://github.com/bungakku/BungAku-Lab.git}"
+die() { printf 'pin-lab: %s\n' "$*" >&2; exit 1; }
+REF_RE='^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*bungakku/BungAku-Lab/\.github/workflows/'
+
+mode=pin; tag=""; sha=""
+case "${1:-}" in
+  --check) mode=check; shift ;;
+  --sha)   [ $# -ge 3 ] || die "usage: pin-lab --sha <40-hex> <file>..."; sha="$2"; shift 2; [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "not a full 40-character SHA: $sha" ;;
+  ""|-h|--help) sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  -*) die "unknown option: $1" ;;
+  *) tag="$1"; shift ;;
+esac
+[ $# -ge 1 ] || die "give at least one workflow file"
+for f in "$@"; do [ -f "$f" ] || die "no such file: $f"; done
+
+if [ "$mode" = check ]; then
+  bad=0
+  for f in "$@"; do
+    grep -qiE "$REF_RE" "$f" || { printf '%s: no BungAku-Lab reference\n' "$f" >&2; bad=1; continue; }
+    while IFS= read -r l; do
+      printf '%s: not pinned to a full commit SHA: %s\n' "$f" "$(sed 's/^[[:space:]]*//' <<<"$l")" >&2; bad=1
+    done < <(grep -iE "$REF_RE" "$f" | grep -viE '@[0-9a-f]{40}([[:space:]]|$)')
+  done
+  [ "$bad" = 0 ] && echo "pin-lab: every lab reference is pinned to a full SHA"
+  exit "$bad"
+fi
+
+if [ -n "$tag" ]; then
+  out="$(git ls-remote "$REMOTE" "refs/tags/$tag" "refs/tags/$tag^{}" 2>/dev/null)" || die "cannot reach $REMOTE"
+  sha="$(awk '/\^\{\}$/ {print $1; exit}' <<<"$out")"; [ -n "$sha" ] || sha="$(awk 'NR==1 {print $1}' <<<"$out")"
+  [ -n "$sha" ] || die "tag $tag does not exist in $REMOTE"
+fi
+label="${tag:-${sha:0:12}}"
+for f in "$@"; do
+  grep -qiE "$REF_RE" "$f" || die "$f has no BungAku-Lab reference (uses: bungakku/BungAku-Lab/.github/workflows/...@...)"
+  cp "$f" "$f.pin-bak"
+  sed -E -i "s|($REF_RE)([A-Za-z0-9_.-]+\.ya?ml)@[^[:space:]#]+([[:space:]]*#.*)?\$|\1\3@$sha # $label|I" "$f" || { mv "$f.pin-bak" "$f"; die "rewrite failed for $f"; }
+  if cmp -s "$f" "$f.pin-bak"; then echo "$f: already pinned to $label ($sha)"; else echo "$f: pinned to $label ($sha)"; diff -u "$f.pin-bak" "$f" | sed -n '/^[-+][^-+]/p' | sed 's/^/  /'; fi
+  rm -f "$f.pin-bak"
+done
