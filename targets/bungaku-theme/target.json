@@ -1,10 +1,27 @@
 {
   "name": "bungaku-theme",
   "type": "theme",
+  "runtime": "wordpress",
   "slug": "bungaku-theme",
   "repo": "https://github.com/bungakku/BungAku-Theme.git",
   "release_url": "https://github.com/bungakku/BungAku-Theme/releases/download/{tag}/bungaku-theme-{tag}.zip",
   "zip_name": "bungaku-theme-{label}.zip",
+
+  "ci": {
+    "note": "CI matrix per mode (bin/lab plan). Default for the others: ci/matrix.json. The floor job is the oldest WordPress the theme declares (readme.txt Requires at least: 5.0) on the newest PHP it runs on.",
+    "pr": [
+      { "php": "8.3", "wp": "", "browsers": "chromium" }
+    ],
+    "release": [
+      { "php": "8.3", "wp": "" },
+      { "php": "8.4", "wp": "" },
+      { "php": "8.1", "wp": "" },
+      { "php": "8.3", "wp": "trunk", "experimental": true },
+      { "php": "7.4", "wp": "", "experimental": true },
+      { "php": "7.3", "wp": "5.0", "browsers": "chromium", "experimental": true }
+    ],
+    "canary": "release"
+  },
 
   "build": {
     "note": "Mirrors .github/workflows/release-zip.yml. `lab verify` proves the mirror against the published asset.",

@@ -1,0 +1,126 @@
+# Example release workflow with the BungAku-Lab gate: build, gate, publish, verify.
+# Adapt the `build` job to the project (the zip must hold one root folder named like the target's slug) and keep the rest.
+# Pin the lab:   bin/pin-lab vX.Y.Z .github/workflows/release.yml     (see the lab README, "Connecting a project repository")
+#
+# A failed gate means no release is published; the tag stays. Fix the problem, delete the tag and tag again.
+# Run it by hand with publish = false for a dry run: it builds and gates the zip and publishes nothing.
+# Run it by hand with gate = advisory only when the lab itself is broken: it then publishes even though the gate failed,
+# and says so in the run summary. A tag push always enforces the gate.
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build, gate and (unless publish is false) publish
+        required: true
+      publish:
+        description: false = dry run, nothing is published
+        type: boolean
+        default: true
+      gate:
+        description: enforce, or advisory (publish even if the gate failed; for a broken lab only)
+        type: choice
+        options:
+          - enforce
+          - advisory
+        default: enforce
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.name }}
+      previous: ${{ steps.tag.outputs.previous }}
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref_name }}
+          fetch-depth: 0
+      - name: Resolve the tag and the previous release tag
+        id: tag
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          echo "name=$TAG" >> "$GITHUB_OUTPUT"
+          # nearest earlier tag; empty on the first release (the gate then skips the parity suite)
+          echo "previous=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+      - name: Build the zip
+        env:
+          TAG: ${{ steps.tag.outputs.name }}
+        run: |
+          # REPLACE with the project's own build. Example for a theme or plugin that ships its repository root:
+          mkdir -p build/my-project
+          rsync -a --exclude='.git' --exclude='.github' --exclude='build' ./ build/my-project/
+          (cd build && zip -rq "my-project-${TAG}.zip" my-project)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-zip
+          path: build/*.zip
+          retention-days: 14
+
+  gate:
+    needs: build
+    uses: bungakku/BungAku-Lab/.github/workflows/check.yml@REPLACE_WITH_LAB_SHA # vX.Y.Z
+    with:
+      target: my-project
+      mode: release
+      checkout: true
+      source-ref: ${{ needs.build.outputs.tag }}
+      ref: ${{ needs.build.outputs.tag }}
+      zip-artifact: release-zip
+      base-tag: ${{ needs.build.outputs.previous }}
+
+  publish:
+    needs: [build, gate]
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' && github.event.inputs.publish != 'false' &&
+      (needs.gate.result == 'success' || (github.event_name == 'workflow_dispatch' && github.event.inputs.gate == 'advisory')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Say so when the gate was bypassed
+        if: ${{ needs.gate.result != 'success' }}
+        env:
+          GATE: ${{ needs.gate.result }}
+        run: |
+          echo "::warning::Published without a passing gate (advisory mode); gate result: $GATE"
+          echo "### Published WITHOUT a passing gate (advisory mode). Gate result: $GATE" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-zip
+          path: build
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: lab-report
+          path: report
+      - name: Name the report after the release
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          # not a .zip: the theme updater takes the first .zip asset of a release
+          [ -f report/lab-report.json ] && cp report/lab-report.json "report/lab-report-${TAG}.json" || echo "no report to attach"
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.build.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            build/*.zip
+            report/lab-report-${{ needs.build.outputs.tag }}.json
+
+  verify:
+    needs: [build, publish]
+    uses: bungakku/BungAku-Lab/.github/workflows/verify.yml@REPLACE_WITH_LAB_SHA # vX.Y.Z
+    with:
+      target: my-project
+      tag: ${{ needs.build.outputs.tag }}
+      zip-artifact: release-zip

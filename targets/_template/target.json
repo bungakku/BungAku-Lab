@@ -3,11 +3,21 @@
 
   "name": "my-plugin",
   "type": "plugin",
+  "runtime": "wordpress",
   "slug": "my-plugin",
   "main": "my-plugin/my-plugin.php",
   "repo": "https://github.com/OWNER/REPO.git",
   "release_url": "https://github.com/OWNER/REPO/releases/download/{tag}/my-plugin-{tag}.zip",
   "zip_name": "my-plugin-{label}.zip",
+
+  "ci": {
+    "_help": "Optional. Override the CI matrix per mode (pr, release, canary); the defaults are in ci/matrix.json. Set the floor to what readme.txt declares (Requires at least / Requires PHP). Delete this block to use the defaults.",
+    "release": [
+      { "php": "8.3", "wp": "" },
+      { "php": "8.4", "wp": "" },
+      { "php": "7.4", "wp": "5.8", "browsers": "chromium", "experimental": true }
+    ]
+  },
 
   "build": {
     "_help": "Files left out of the package. Mirror your release workflow; `bin/lab verify` proves the mirror against the published asset.",

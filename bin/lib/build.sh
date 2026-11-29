@@ -11,7 +11,7 @@ resolve_ref() {
 
 lab_build() {
   [ $# -ge 1 ] || die "usage: lab build <target> [REF] [--src DIR] [--zip FILE] [--label NAME]"
-  local t="$1"; shift
+  local t="$1"; shift; target_dir "$t" >/dev/null
   local slug zipname; slug="$(target_slug "$t")"
   local ref="" src="" zip="" label="" version=""
   while [ $# -gt 0 ]; do case "$1" in
@@ -43,8 +43,13 @@ lab_build() {
   if [ -n "$version" ]; then php "$LAB_ROOT/php/build-version.php" "$(target_json "$t")" "$work/$slug" "$version" || die "version rewrite failed"; fi
 
   zipname="$(php -r '$j=json_decode(file_get_contents($argv[1]),true); echo str_replace("{label}",$argv[2],$j["zip_name"]);' "$(target_json "$t")" "$label")"
-  rm -f "$DIST_DIR/$zipname"
-  (cd "$work" && zip -rq "$DIST_DIR/$zipname" "$slug") || die "zip failed"
+  if [ -n "$zip" ]; then
+    # The given zip IS the artifact: keep its bytes (the static suite inspects the zip itself, and its sha256 goes into the report).
+    [ "$(readlink -f "$zip")" = "$(readlink -f "$DIST_DIR/$zipname")" ] || cp -f "$zip" "$DIST_DIR/$zipname" || die "cannot copy $zip"
+  else
+    rm -f "$DIST_DIR/$zipname"
+    (cd "$work" && zip -rq "$DIST_DIR/$zipname" "$slug") || die "zip failed"
+  fi
   cp -a "$work/$slug" "$tree/$slug"; rm -rf "$work"
   local n; n="$(unzip -Z1 "$DIST_DIR/$zipname" | grep -vc '/$')"
   ok "built $zipname ($n files, from $from, version ${version:-as-is}) -> $DIST_DIR"

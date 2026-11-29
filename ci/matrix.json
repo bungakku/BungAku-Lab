@@ -1,0 +1,16 @@
+{
+  "_help": "Default CI matrices per runtime and mode. A target overrides a mode in its target.json under ci.<mode> (a list, or the name of another mode). Fields: php, wp (empty = versions.env, or trunk), browsers (empty = chromium,firefox,webkit), experimental (true = may fail without failing the run).",
+  "wordpress": {
+    "pr": [
+      { "php": "8.3", "wp": "", "browsers": "chromium" }
+    ],
+    "release": [
+      { "php": "8.3", "wp": "" },
+      { "php": "8.4", "wp": "" },
+      { "php": "8.1", "wp": "" },
+      { "php": "8.3", "wp": "trunk", "experimental": true },
+      { "php": "7.4", "wp": "", "experimental": true }
+    ],
+    "canary": "release"
+  }
+}

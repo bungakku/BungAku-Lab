@@ -1,0 +1,7 @@
+# actionlint does not know the job.workflow_repository and job.workflow_sha contexts yet. They exist at run time
+# (verified on GitHub Actions: a called workflow sees the repository and commit it was called at); check.yml and
+# verify.yml use them to check out the lab at exactly the pinned commit.
+paths:
+  .github/workflows/**/*.yml:
+    ignore:
+      - 'property "workflow_(repository|sha)" is not defined in object type'

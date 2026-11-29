@@ -18,7 +18,8 @@ Setup
 
 Build and switch what is under test
   build <target> [REF|latest] [--src DIR] [--zip FILE] [--label NAME]
-  verify <target> REF            compare the built zip with the published GitHub release asset
+  verify <target> TAG [--zip F] [--src DIR] [--assets JSON] [--expect-sha256 H]
+                                 compare the published release with the lab build (and check its assets)
   use <target> LABEL             put a build into WordPress and activate it
   seed [--force]                 demo content: posts, pages, categories, menus, a media file
   state <target> NAME [--mods JSON]   apply a named state (ltr | static | rtl | ...) and optional theme mods
@@ -27,7 +28,9 @@ Test
   test <suite|all> <target> [--label L] [--base L --allow FILE|none] [--mods-base JSON --mods-new JSON]
        [--browsers LIST] [--grep TEXT] [--update] [--verbose]
        suites: static  php  browser  parity
-  check <target> REF|latest [--base REF2 --allow FILE] [--rebuild] [--verify]   build + use + seed + test all (+ parity)
+  check <target> [REF|latest] [--src DIR | --zip FILE] [--base REF2 | --base-zip FILE] [--allow FILE] [--rebuild] [--verify]
+                                 build or take the version under test, test all suites (+ parity, + drift), write the report
+  plan <target> <pr|release|canary>   print the CI matrix (JSON) for a target
   selftest <target> LABEL        plant faults in a copy and prove the suites catch them
 
 Tools
@@ -40,7 +43,7 @@ USAGE
 cmd="${1:-help}"; shift || true
 case "$cmd" in
   help|-h|--help) usage ;;
-  doctor|install|up|down|status|reset|clean|build|verify|use|seed|state|test|check|selftest|eval|db|url)
+  doctor|install|up|down|status|reset|clean|build|verify|use|seed|state|test|check|plan|selftest|eval|db|url)
     # shellcheck disable=SC1090
     . "$HERE/lib/${cmd}.sh"; "lab_${cmd}" "$@" ;;
   *) usage; exit 2 ;;

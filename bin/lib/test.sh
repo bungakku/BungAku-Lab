@@ -65,12 +65,21 @@ _suite_parity() { local t="$1" l="$2"
   [ -n "$allow" ] && echo "  allow file: ${allow#$LAB_ROOT/}"
   node "$LAB_ROOT/tests/parity/compare.js" "$rd" "$t" "$_base" "$l" ${allow:+"$allow"}; }
 
+_suite_drift() { local t="$1" l="$2" slug a b d n; slug="$(target_slug "$t")"
+  a="$DIST_DIR/tree/$l/$slug"; b="$DIST_DIR/tree/$_drift/$slug"
+  [ -d "$a" ] && [ -d "$b" ] || { echo "  FAIL drift: build '$l' or reference build '$_drift' is missing"; echo "RESULT drift pass=0 fail=1 warn=0"; return 1; }
+  d="$(diff -r "$a" "$b" 2>&1)"; n="$(find "$a" -type f | wc -l)"
+  if [ -z "$d" ]; then echo "  PASS the artifact equals the lab build of its source ($n files)"; echo "RESULT drift pass=1 fail=0 warn=0"; return 0; fi
+  echo "  FAIL the artifact differs from the lab build of its source: the release workflow and the target's build rules have drifted apart"
+  sed -n '1,8p' <<<"$d" | sed 's/^/       - /'
+  echo "RESULT drift pass=0 fail=1 warn=0"; return 1; }
+
 lab_test() {
-  [ $# -ge 2 ] || die "usage: lab test <static|php|browser|parity|all> <target> [--label L] [--base L] [--allow FILE] [--mods-base JSON] [--mods-new JSON] [--browsers LIST] [--grep TEXT] [--update] [--verbose]"
+  [ $# -ge 2 ] || die "usage: lab test <static|php|browser|parity|all> <target> [--label L] [--base L] [--allow FILE] [--mods-base JSON] [--mods-new JSON] [--drift-label L] [--browsers LIST] [--grep TEXT] [--update] [--verbose]"
   local suite="$1" t="$2"; shift 2
-  local label="" _base="" _allow="" _mods_base="{}" _mods_new="{}" _grep="" _update="" verbose=0
+  local label="" _base="" _allow="" _drift="" _mods_base="{}" _mods_new="{}" _grep="" _update="" verbose=0
   while [ $# -gt 0 ]; do case "$1" in
-    --label) label="$2"; shift 2 ;; --base) _base="$2"; shift 2 ;; --allow) _allow="$2"; shift 2 ;;
+    --label) label="$2"; shift 2 ;; --base) _base="$2"; shift 2 ;; --allow) _allow="$2"; shift 2 ;; --drift-label) _drift="$2"; shift 2 ;;
     --mods-base) _mods_base="$2"; shift 2 ;; --mods-new) _mods_new="$2"; shift 2 ;;
     --browsers) LAB_BROWSERS="$2"; export LAB_BROWSERS; shift 2 ;; --grep) _grep="$2"; shift 2 ;;
     --update) _update=1; shift ;; --verbose|-v) verbose=1; shift ;; *) die "unknown option: $1" ;; esac; done
@@ -78,11 +87,11 @@ lab_test() {
   [ -z "$label" ] && { [ "$(current_get target)" = "$t" ] && label="$(current_get label)"; }
   [ -n "$label" ] || die "which build? add --label LABEL (or run: bin/lab use $t LABEL first)"
   local _run="$REPORT_DIR/run-$(date +%Y%m%d-%H%M%S)-$suite"; mkdir -p "$_run"
-  local list="$suite"; [ "$suite" = all ] && { list="static php browser"; [ -n "$_base" ] && list="$list parity"; }
+  local list="$suite"; [ "$suite" = all ] && { list="static php browser"; [ -n "$_base" ] && list="$list parity"; [ -n "$_drift" ] && list="$list drift"; }
   local s rc total=0 summary=()
   info "$t @ $label  (WordPress $(sed -n "s/^\$wp_version = '\(.*\)';/\1/p" "$WP_DIR/wp-includes/version.php" 2>/dev/null), PHP $(php -r 'echo PHP_VERSION;'), browsers: $LAB_BROWSERS)"
   for s in $list; do
-    case "$s" in static|php|browser|parity) ;; *) die "unknown suite: $s" ;; esac
+    case "$s" in static|php|browser|parity|drift) ;; *) die "unknown suite: $s" ;; esac
     echo "== $s"
     if [ "$verbose" = 1 ]; then "_suite_$s" "$t" "$label" 2>&1 | tee "$_run/$s.log"; rc=${PIPESTATUS[0]}
     else "_suite_$s" "$t" "$label" 2>&1 | tee "$_run/$s.log" | grep -E '^\s*(FAIL|WARN)|^RESULT|^\s+rule |^parity|allow file|^\s+[-+] '; rc=${PIPESTATUS[0]}; fi
@@ -97,5 +106,6 @@ lab_test() {
     printf '%-9s %-6s %5s %5s %5s\n' "$s" "$([ "$rc" -eq 0 ] && echo PASS || echo FAIL)" "${p:--}" "${f:--}" "${w:--}"
   done
   echo "reports: $_run"
+  LAB_RUN_DIR="$_run"; LAB_SUMMARY=("${summary[@]}")   # read by lab check to write the report
   return $total
 }

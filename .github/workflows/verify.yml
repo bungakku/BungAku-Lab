@@ -1,0 +1,104 @@
+# Reusable workflow: post-release verification of ONE published GitHub release.
+#
+# Call it after the release is published, as a job of the release workflow (a release created with GITHUB_TOKEN does not
+# trigger other workflows, so a separate "release: published" workflow would never start):
+#   uses: bungakku/BungAku-Lab/.github/workflows/verify.yml@<40-hex SHA> # vX.Y.Z
+#
+# It fails unless the release carries exactly one .zip asset with the expected name (the theme updater takes the first
+# .zip it finds), the published zip equals the lab build of the tag's source, and, when zip-artifact is given, the
+# published zip is byte-identical to the artifact that passed the gate.
+name: verify
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: Target under targets/ in the lab
+        type: string
+        required: true
+      tag:
+        description: The release tag to verify
+        type: string
+        required: true
+      zip-artifact:
+        description: Name of an artifact in this run holding the zip that passed the gate. Empty skips the byte-identity check.
+        type: string
+        default: ""
+      source-repository:
+        description: Test only. Verify a release of this repository instead of the calling one.
+        type: string
+        default: ""
+      expect-failure:
+        description: Test only. When true the job passes only if the verification FAILS.
+        type: boolean
+        default: false
+      expect-message:
+        description: Test only. With expect-failure, the failure output must contain this text.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: verify ${{ inputs.tag }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the lab
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: lab
+      - name: Check out the project at the tag
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.source-repository || github.repository }}
+          ref: refs/tags/${{ inputs.tag }}
+          path: project
+      - name: Download the gated artifact
+        if: ${{ inputs.zip-artifact != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.zip-artifact }}
+          path: artifact
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          coverage: none
+      - name: Verify the published release
+        id: verify
+        continue-on-error: ${{ inputs.expect-failure }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ inputs.target }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ inputs.source-repository || github.repository }}
+          ARTIFACT: ${{ inputs.zip-artifact }}
+        run: |
+          gh release view "$TAG" --repo "$REPO" --json assets > "$RUNNER_TEMP/assets.json"
+          mkdir -p "$RUNNER_TEMP/published"
+          gh release download "$TAG" --repo "$REPO" --pattern '*.zip' --dir "$RUNNER_TEMP/published" || true
+          args=(--assets "$RUNNER_TEMP/assets.json" --src "$GITHUB_WORKSPACE/project")
+          shopt -s nullglob; pub=("$RUNNER_TEMP"/published/*.zip)
+          [ "${#pub[@]}" = 1 ] && args+=(--zip "${pub[0]}")   # otherwise the assets check below reports what is wrong
+          if [ -n "$ARTIFACT" ]; then
+            gated=("$GITHUB_WORKSPACE"/artifact/*.zip)
+            [ "${#gated[@]}" = 1 ] || { echo "::error::artifact $ARTIFACT must hold exactly one .zip"; exit 1; }
+            args+=(--expect-sha256 "$(sha256sum "${gated[0]}" | cut -d' ' -f1)")
+          fi
+          lab/bin/lab verify "$TARGET" "$TAG" "${args[@]}" 2>&1 | tee "$RUNNER_TEMP/verify.log"
+          exit "${PIPESTATUS[0]}"
+      - name: Expected failure (self-test only)
+        if: ${{ inputs.expect-failure }}
+        env:
+          OUTCOME: ${{ steps.verify.outcome }}
+          MESSAGE: ${{ inputs.expect-message }}
+        run: |
+          [ "$OUTCOME" = failure ] || { echo "::error::the verification was expected to fail but its outcome is $OUTCOME"; exit 1; }
+          if [ -n "$MESSAGE" ]; then
+            grep -qF -- "$MESSAGE" "$RUNNER_TEMP/verify.log" || { echo "::error::it failed, but not for the expected reason (missing: $MESSAGE)"; exit 1; }
+          fi
+          echo "failed, as expected"
