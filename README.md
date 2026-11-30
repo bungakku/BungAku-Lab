@@ -385,4 +385,16 @@ Projects never follow the lab's `main`. To adopt a new version:
 
 `selftest.yml` builds the BungAku-Theme zip with the same steps as the theme's `release-zip.yml` and plants the faults itself, so it also catches a lab change that makes the gate too lenient. A "bad" job there is green only when the gate rejects the zip.
 
+`selftest.yml` also has a second suite, **release** (Actions > selftest > Run workflow, `suite` = release), which runs `templates/workflows/release-gate.yml` for real: build, gate, publish and verify, in a throwaway tag and release of the lab itself (named like the BungAku-Theme tag, `v1.8.0` by default; BungAku-Theme is only read). Run it after changing the template, `check.yml` or `verify.yml`. Its cases, each ending with a job **release suite / outcomes are as expected** as the verdict (the run itself is red by design when the gate must fail):
+
+| Case | Inputs | Must happen |
+|---|---|---|
+| good zip | `fault` none, `gate` enforce | gate green, release published with exactly one zip and `lab-report-<tag>.json`, zip byte-identical to the gated artifact, verify green |
+| bad zip | `fault` static | gate red, **nothing published**, no tag, no release |
+| advisory | `fault` static, `gate` advisory | gate red, published anyway with a warning, report says FAIL, verify runs and rejects the zip |
+| dry run | `publish` false | gate green, nothing published |
+| push event | push a branch or tag named `selftest-push-<n>` | gate red, nothing published: advisory is impossible without dispatch inputs |
+
+A guard refuses to run when the lab already has a tag or release with that name, and a cleanup job deletes the throwaway release, tag and trigger ref afterwards. `tests/release-template/same-jobs.sh <template> <release.yml>` proves that a project's `publish` job is identical to the template's (it holds the rule: no passing gate, no release) and that `gate` and `verify` are identical apart from the `uses:` line and the `target:` value; run it on a project's release workflow in the pull request that adds the gate.
+
 License: GPL-2.0-or-later (see `LICENSE`).

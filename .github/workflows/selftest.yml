@@ -8,6 +8,18 @@
 #   verify   the published release itself                      verification must pass (one .zip asset, equal to the lab build of the tag;
 #            the byte-identity check needs the very file that was published, so it is proved in the release workflow, not here)
 # A "bad" job is green only when the gate rejects the zip (the expect-failure input of check.yml and verify.yml).
+#
+# suite = release runs the release workflow of templates/workflows/release-gate.yml for real, as a throwaway release of THIS
+# repository (tag and release named like the BungAku-Theme tag, v1.8.0 by default; the BungAku-Theme repository is only read):
+#   fault = none, publish = true, gate = enforce      gate passes, the release is published, verify passes (byte-identical zip)
+#   fault = static (a wrong text domain in the zip)   gate fails, NOTHING is published
+#   fault = static, gate = advisory (dispatch only)   gate fails, the release is published anyway with a warning, verify fails
+#   publish = false                                   dry run, nothing is published
+#   a pushed branch or tag selftest-push-<n>          a real push event with a faulty zip (no dispatch inputs): the gate is enforced, nothing is published
+# The run is RED by design when the gate is expected to fail; the job "release suite / outcomes are as expected" is the verdict.
+# A guard refuses to run when the repository already has a tag or release with that name, and the cleanup job deletes the
+# throwaway release and tag (and the pushed trigger tag) afterwards, so nothing here can touch a real lab release.
+# The publish, gate and verify jobs are generated from the template; job "template-match" proves they still match it.
 name: selftest
 
 on:
@@ -19,17 +31,75 @@ on:
       base:
         description: Previous BungAku-Theme release (base of the parity suite)
         default: v1.7.99
+      suite:
+        description: gate = the gate and verify checks; release = the release workflow in a throwaway release of this repository
+        type: choice
+        options:
+          - gate
+          - release
+        default: gate
+      fault:
+        description: Release suite. none = the real zip, static = a wrong text domain planted in the zip
+        type: choice
+        options:
+          - none
+          - static
+        default: none
+      publish:
+        description: Release suite. false = dry run, nothing is published
+        type: boolean
+        default: true
+      gate:
+        description: Release suite. enforce, or advisory (publish even if the gate failed)
+        type: choice
+        options:
+          - enforce
+          - advisory
+        default: enforce
+  push:   # a real push event: pushing a branch or a tag named selftest-push-<n> runs the release suite with a faulty zip
+    branches:
+      - 'selftest-push-*'
+    tags:
+      - 'selftest-push-*'
 
 concurrency:
   group: selftest-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' && inputs.suite != 'release' }}
 
 permissions:
   contents: read
 
 jobs:
+  plan:
+    name: plan
+    runs-on: ubuntu-24.04
+    outputs:
+      release: ${{ steps.p.outputs.release }}
+      tag: ${{ steps.p.outputs.tag }}
+      base: ${{ steps.p.outputs.base }}
+      fault: ${{ steps.p.outputs.fault }}
+    steps:
+      - id: p
+        env:
+          EVENT: ${{ github.event_name }}
+          SUITE: ${{ inputs.suite }}
+          TAG: ${{ inputs.tag }}
+          BASE: ${{ inputs.base }}
+          FAULT: ${{ inputs.fault }}
+        run: |
+          if [ "$EVENT" = push ]; then   # a pushed tag selftest-push-<n>: the release suite with a faulty zip, enforced
+            release=true; tag=v1.8.0; base=v1.7.99; fault=static
+          else
+            release=false; [ "$SUITE" = release ] && release=true
+            tag="$TAG"; base="$BASE"; fault="${FAULT:-none}"
+          fi
+          { echo "release=$release"; echo "tag=$tag"; echo "base=$base"; echo "fault=$fault"; } >> "$GITHUB_OUTPUT"
+          echo "event=$EVENT release-suite=$release tag=$tag base=$base fault=$fault"
+
   artifacts:
     name: build good and faulty zips
+    needs: plan
+    if: ${{ needs.plan.outputs.release == 'false' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Check out the theme at the tag
@@ -140,3 +210,260 @@ jobs:
       source-repository: bungakku/BungAku-Theme
       expect-failure: true
       expect-message: is not the artifact that passed the gate
+
+  # ---- release suite ----------------------------------------------------------------------------------------------------
+
+  guard:
+    name: release suite / the throwaway tag is free
+    needs: plan
+    if: ${{ needs.plan.outputs.release == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Refuse to run when this repository already has that tag or release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then echo "::error::$REPO already has a release $TAG; the release suite would overwrite and then delete it. Nothing was done."; exit 1; fi
+          if gh api "repos/$REPO/git/ref/tags/$TAG" > /dev/null 2>&1; then echo "::error::$REPO already has a tag $TAG; the release suite would delete it. Nothing was done."; exit 1; fi
+          echo "no tag or release $TAG in $REPO: free to use as the throwaway release"
+
+  build:
+    needs: [plan, guard]
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.tag.outputs.name }}
+      previous: ${{ steps.tag.outputs.previous }}
+    steps:
+      - name: Check out the theme at the tag
+        uses: actions/checkout@v4
+        with:
+          repository: bungakku/BungAku-Theme
+          ref: ${{ needs.plan.outputs.tag }}
+          path: theme
+      - name: Resolve the tag and the previous release tag
+        id: tag
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          BASE: ${{ needs.plan.outputs.base }}
+        run: |
+          echo "name=$TAG" >> "$GITHUB_OUTPUT"
+          echo "previous=$BASE" >> "$GITHUB_OUTPUT"
+      - name: Build the zip like the theme's release-zip.yml
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          cd theme
+          number="${TAG#v}"
+          mkdir -p build/bungaku-theme
+          rsync -a \
+            --exclude='.git' --exclude='.github' --exclude='.gitignore' --exclude='.distignore' \
+            --exclude='README.md' --exclude='theme_file-structure.txt' --exclude='node_modules' \
+            --exclude='*.zip' --exclude='build' \
+            ./ build/bungaku-theme/
+          sed -i "s/^Version:.*/Version: ${number}/" build/bungaku-theme/style.css
+          [ -f build/bungaku-theme/readme.txt ] && sed -i "s/^Stable tag:.*/Stable tag: ${number}/" build/bungaku-theme/readme.txt
+          (cd build && zip -rq "bungaku-theme-${TAG}.zip" bungaku-theme)
+      - name: Plant a wrong text domain (fault = static)
+        if: ${{ needs.plan.outputs.fault == 'static' }}
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          cd theme/build
+          mkdir x && unzip -q "bungaku-theme-${TAG}.zip" -d x
+          printf "\nfunction lab_selftest_fault() { return __( 'Lab selftest', 'lab-wrong-domain' ); }\n" >> x/bungaku-theme/functions.php
+          rm "bungaku-theme-${TAG}.zip"
+          (cd x && zip -rq "../bungaku-theme-${TAG}.zip" bungaku-theme)
+          rm -rf x
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-zip
+          path: theme/build/*.zip
+          retention-days: 3
+
+  gate:
+    needs: build
+    uses: ./.github/workflows/check.yml
+    with:
+      target: bungaku-theme
+      mode: release
+      checkout: true
+      source-repository: bungakku/BungAku-Theme
+      source-ref: ${{ needs.build.outputs.tag }}
+      ref: ${{ needs.build.outputs.tag }}
+      zip-artifact: release-zip
+      base-tag: ${{ needs.build.outputs.previous }}
+
+  publish:
+    needs: [build, gate]
+    if: >-
+      ${{ !cancelled() && needs.build.result == 'success' && github.event.inputs.publish != 'false' &&
+      (needs.gate.result == 'success' || (github.event_name == 'workflow_dispatch' && github.event.inputs.gate == 'advisory')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Say so when the gate was bypassed
+        if: ${{ needs.gate.result != 'success' }}
+        env:
+          GATE: ${{ needs.gate.result }}
+        run: |
+          echo "::warning::Published without a passing gate (advisory mode); gate result: $GATE"
+          echo "### Published WITHOUT a passing gate (advisory mode). Gate result: $GATE" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-zip
+          path: build
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: lab-report
+          path: report
+      - name: Name the report after the release
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          # not a .zip: the theme updater takes the first .zip asset of a release
+          [ -f report/lab-report.json ] && cp report/lab-report.json "report/lab-report-${TAG}.json" || echo "no report to attach"
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.build.outputs.tag }}
+          generate_release_notes: true
+          files: |
+            build/*.zip
+            report/lab-report-${{ needs.build.outputs.tag }}.json
+
+  verify:
+    needs: [build, publish]
+    # runs after every publish, also an advisory one (the implicit success() would skip it when the gate had failed)
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    uses: ./.github/workflows/verify.yml
+    with:
+      target: bungaku-theme
+      tag: ${{ needs.build.outputs.tag }}
+      zip-artifact: release-zip
+      source-repository: bungakku/BungAku-Theme
+      release-repository: ${{ github.repository }}
+
+  template-match:
+    name: release suite / jobs match the template
+    needs: plan
+    if: ${{ needs.plan.outputs.release == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: publish, gate and verify must still be the template's
+        run: tests/release-template/same-jobs.sh templates/workflows/release-gate.yml .github/workflows/selftest.yml
+
+  assert:
+    name: release suite / outcomes are as expected
+    needs: [plan, guard, build, gate, publish, verify, template-match]
+    if: ${{ always() && needs.plan.outputs.release == 'true' && needs.guard.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: release-zip
+          path: gated
+      - name: Compare what happened with what must happen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          EVENT: ${{ github.event_name }}
+          FAULT: ${{ needs.plan.outputs.fault }}
+          PUBLISH_INPUT: ${{ github.event.inputs.publish }}
+          GATE_INPUT: ${{ github.event.inputs.gate }}
+          R_BUILD: ${{ needs.build.result }}
+          R_GATE: ${{ needs.gate.result }}
+          R_PUBLISH: ${{ needs.publish.result }}
+          R_VERIFY: ${{ needs.verify.result }}
+          R_TEMPLATE: ${{ needs.template-match.result }}
+        run: |
+          fail=0
+          check() { if [ "$2" = "$3" ]; then echo "ok    $1: $3"; else echo "FAIL  $1: expected '$2', got '$3'"; fail=1; fi; }
+          # what the rules say must happen
+          if [ "$FAULT" = none ]; then gate_x=success; else gate_x=failure; fi
+          if [ "$PUBLISH_INPUT" = false ]; then pub_x=skipped
+          elif [ "$gate_x" = success ]; then pub_x=success
+          elif [ "$EVENT" = workflow_dispatch ] && [ "$GATE_INPUT" = advisory ]; then pub_x=success
+          else pub_x=skipped; fi
+          if [ "$pub_x" = success ]; then if [ "$FAULT" = none ]; then ver_x=success; else ver_x=failure; fi; else ver_x=skipped; fi
+          echo "case: event=$EVENT fault=$FAULT publish=${PUBLISH_INPUT:-true} gate=${GATE_INPUT:-enforce}"
+          check "template-match job" success "$R_TEMPLATE"
+          check "build job" success "$R_BUILD"
+          check "gate job" "$gate_x" "$R_GATE"
+          check "publish job" "$pub_x" "$R_PUBLISH"
+          check "verify job" "$ver_x" "$R_VERIFY"
+          # what is really in the repository
+          rel=""; have=no   # on a 404 gh prints the error JSON, so go by the exit status, not by the output
+          if out="$(gh api "repos/$REPO/releases/tags/$TAG" 2> /dev/null)"; then rel="$out"; have=yes; fi
+          # the warning of the publish job: the log of a running workflow cannot be downloaded yet, so use the step conclusion
+          # (the "say so" step runs only when the gate did not pass) and the annotation text that step creates
+          jobs_json="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --paginate)"
+          pj="$(jq -r '.jobs[] | select(.name=="publish") | .id' <<< "$jobs_json" | sed -n 1p)"
+          step_c="$(jq -r '.jobs[] | select(.name=="publish") | .steps[]? | select(.name=="Say so when the gate was bypassed") | .conclusion' <<< "$jobs_json" | sed -n 1p)"
+          warn=no; anns_ok=no
+          if [ -n "$pj" ] && gh api "repos/$REPO/check-runs/$pj/annotations" --jq '.[].message' > anns.txt 2> /dev/null; then
+            anns_ok=yes
+            if grep -q 'Published without a passing gate (advisory mode)' anns.txt; then warn=yes; fi
+          fi
+          if [ "$pub_x" = success ]; then
+            [ "$have" = yes ] || { echo "FAIL  no release $TAG exists although publish ran"; fail=1; }
+            names="$(jq -r '.assets[].name' <<< "$rel" | sort | tr '\n' ' ')"
+            check "release assets (exactly one zip plus the report)" "bungaku-theme-$TAG.zip lab-report-$TAG.json " "$names"
+            mkdir -p pub && gh release download "$TAG" --repo "$REPO" --dir pub
+            if cmp -s "pub/bungaku-theme-$TAG.zip" "gated/bungaku-theme-$TAG.zip"; then echo "ok    the published zip is byte-identical to the gated artifact"; else echo "FAIL  the published zip differs from the gated artifact"; fail=1; fi
+            if [ "$FAULT" = none ]; then rep_x=pass; else rep_x=fail; fi
+            check "result inside the attached report" "$rep_x" "$(jq -r .result "pub/lab-report-$TAG.json")"
+            if [ "$gate_x" = success ]; then bypass_x=skipped; else bypass_x=success; fi
+            check "bypass step of the publish job" "$bypass_x" "$step_c"
+            check "annotations of the publish job could be read" yes "$anns_ok"
+            if [ "$gate_x" = success ]; then check "advisory warning on the publish job" no "$warn"; else check "advisory warning on the publish job" yes "$warn"; fi
+          else
+            if [ "$have" = no ]; then echo "ok    no release $TAG exists"; else echo "FAIL  a release $TAG exists although nothing may be published"; fail=1; fi
+            if gh api "repos/$REPO/git/ref/tags/$TAG" > /dev/null 2>&1; then echo "FAIL  a tag $TAG exists although nothing may be published"; fail=1; else echo "ok    no tag $TAG exists"; fi
+            check "advisory warning on the publish job" no "$warn"
+          fi
+          exit "$fail"
+
+  cleanup:
+    name: release suite / delete the throwaway tag and release
+    needs: [plan, guard, assert]
+    if: ${{ always() && needs.plan.outputs.release == 'true' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Delete them and prove they are gone
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          GUARD: ${{ needs.guard.result }}
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          rc=0
+          if [ "$GUARD" = success ]; then   # the guard proved the tag and release did not exist before this run, so they are ours
+            gh release delete "$TAG" --repo "$REPO" --yes --cleanup-tag || true
+            gh api -X DELETE "repos/$REPO/git/refs/tags/$TAG" > /dev/null 2>&1 || true
+            if gh release view "$TAG" --repo "$REPO" > /dev/null 2>&1; then echo "::error::release $TAG is still there"; rc=1; fi
+            if gh api "repos/$REPO/git/ref/tags/$TAG" > /dev/null 2>&1; then echo "::error::tag $TAG is still there"; rc=1; fi
+            [ "$rc" = 0 ] && echo "throwaway release and tag $TAG are gone"
+          fi
+          # the pushed trigger ref selftest-push-<n> (never any other ref: it must be a push event and carry that name)
+          if [ "$EVENT" = push ] && [[ "$REF_NAME" == selftest-push-* ]] && { [ "$REF_TYPE" = tag ] || [ "$REF_TYPE" = branch ]; }; then
+            if [ "$REF_TYPE" = tag ]; then kind=tags; else kind=heads; fi
+            gh api -X DELETE "repos/$REPO/git/refs/$kind/$REF_NAME" > /dev/null 2>&1 || true
+            if gh api "repos/$REPO/git/ref/$kind/$REF_NAME" > /dev/null 2>&1; then echo "::error::trigger $REF_TYPE $REF_NAME is still there"; rc=1; else echo "trigger $REF_TYPE $REF_NAME is gone"; fi
+          fi
+          exit "$rc"
