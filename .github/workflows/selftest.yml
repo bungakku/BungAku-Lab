@@ -15,7 +15,7 @@
 #   fault = static (a wrong text domain in the zip)   gate fails, NOTHING is published
 #   fault = static, gate = advisory (dispatch only)   gate fails, the release is published anyway with a warning, verify fails
 #   publish = false                                   dry run, nothing is published
-#   a pushed tag selftest-push-<n>                    a real tag-push event with a faulty zip: the gate is enforced, nothing is published
+#   a pushed branch or tag selftest-push-<n>          a real push event with a faulty zip (no dispatch inputs): the gate is enforced, nothing is published
 # The run is RED by design when the gate is expected to fail; the job "release suite / outcomes are as expected" is the verdict.
 # A guard refuses to run when the repository already has a tag or release with that name, and the cleanup job deletes the
 # throwaway release and tag (and the pushed trigger tag) afterwards, so nothing here can touch a real lab release.
@@ -56,7 +56,9 @@ on:
           - enforce
           - advisory
         default: enforce
-  push:
+  push:   # a real push event: pushing a branch or a tag named selftest-push-<n> runs the release suite with a faulty zip
+    branches:
+      - 'selftest-push-*'
     tags:
       - 'selftest-push-*'
 
@@ -446,6 +448,7 @@ jobs:
           REPO: ${{ github.repository }}
           TAG: ${{ needs.plan.outputs.tag }}
           GUARD: ${{ needs.guard.result }}
+          EVENT: ${{ github.event_name }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
@@ -457,8 +460,10 @@ jobs:
             if gh api "repos/$REPO/git/ref/tags/$TAG" > /dev/null 2>&1; then echo "::error::tag $TAG is still there"; rc=1; fi
             [ "$rc" = 0 ] && echo "throwaway release and tag $TAG are gone"
           fi
-          if [ "$REF_TYPE" = tag ]; then   # the pushed trigger tag selftest-push-<n>
-            gh api -X DELETE "repos/$REPO/git/refs/tags/$REF_NAME" > /dev/null 2>&1 || true
-            if gh api "repos/$REPO/git/ref/tags/$REF_NAME" > /dev/null 2>&1; then echo "::error::trigger tag $REF_NAME is still there"; rc=1; else echo "trigger tag $REF_NAME is gone"; fi
+          # the pushed trigger ref selftest-push-<n> (never any other ref: it must be a push event and carry that name)
+          if [ "$EVENT" = push ] && [[ "$REF_NAME" == selftest-push-* ]] && { [ "$REF_TYPE" = tag ] || [ "$REF_TYPE" = branch ]; }; then
+            if [ "$REF_TYPE" = tag ]; then kind=tags; else kind=heads; fi
+            gh api -X DELETE "repos/$REPO/git/refs/$kind/$REF_NAME" > /dev/null 2>&1 || true
+            if gh api "repos/$REPO/git/ref/$kind/$REF_NAME" > /dev/null 2>&1; then echo "::error::trigger $REF_TYPE $REF_NAME is still there"; rc=1; else echo "trigger $REF_TYPE $REF_NAME is gone"; fi
           fi
           exit "$rc"
