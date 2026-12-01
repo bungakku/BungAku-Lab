@@ -16,6 +16,10 @@ lab_selftest() {
   if grep -q "FAIL text domain" <<<"$out1"; then ok "static suite caught the wrong text domain"; else warn "static suite MISSED the wrong text domain"; rc=1; fi
   out2="$(lab_test parity "$t" --label "$bad" --base "$good" --allow none 2>&1)"
   if grep -qE 'unexplained [1-9]' <<<"$out2"; then ok "parity suite caught the extra footer comment"; else warn "parity suite MISSED the extra footer comment"; rc=1; fi
+  # Cases that only make sense for one target live next to it: targets/<t>/selftest.sh defines lab_target_selftest <target> <good-label>.
+  if [ -f "$LAB_ROOT/targets/$t/selftest.sh" ]; then
+    . "$LAB_ROOT/targets/$t/selftest.sh"; lab_target_selftest "$t" "$good" || rc=1
+  fi
   lab_use "$t" "$good" >/dev/null
   rm -rf "$DIST_DIR/tree/$bad" "$DIST_DIR/$(_t_zip "$t" "$bad")"
   [ $rc -eq 0 ] && ok "selftest passed: the suites can fail" || die "selftest failed: a suite does not catch a planted fault"

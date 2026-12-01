@@ -1,0 +1,18 @@
+
+
+/** A GitHub zipball unpacks into owner-repo-<sha>/; WordPress installs the update into whatever folder the package has, so put it back. */
+function bungaku_dxc_fix_source_folder( $source, $remote_source, $upgrader, $hook_extra ) {
+	global $wp_filesystem;
+	if ( empty( $hook_extra['plugin'] ) || plugin_basename( __FILE__ ) !== $hook_extra['plugin'] ) {
+		return $source;
+	}
+	$proper = trailingslashit( $remote_source ) . dirname( plugin_basename( __FILE__ ) ) . '/';
+	if ( trailingslashit( $source ) === $proper ) {
+		return $source;
+	}
+	if ( ! $wp_filesystem->move( untrailingslashit( $source ), untrailingslashit( $proper ), true ) ) {
+		return new WP_Error( 'bungaku_dxc_rename_failed', 'Could not rename the update folder.' );
+	}
+	return $proper;
+}
+add_filter( 'upgrader_source_selection', 'bungaku_dxc_fix_source_folder', 10, 4 );

@@ -70,6 +70,22 @@ if ( ! empty( $s['readme_stable_tag'] ) && preg_match( '/^Stable tag:\s*(\S+)/mi
 if ( ! empty( $s['changelog'] ) && preg_match( '/^##\s*\[([^\]]+)\]/m', $read( $s['changelog'] ), $m ) ) {
 	$found['top CHANGELOG entry'] = $m[1];
 }
+// Plugins without a CHANGELOG.md keep it in readme.txt: the first `= 1.2.3 =` (or `= v1.2.3 =`) after `== Changelog ==`.
+if ( ! empty( $s['readme_changelog'] ) ) {
+	$parts = preg_split( '/^==\s*Changelog\s*==\s*$/mi', $read( $s['readme_changelog'] ), 2 );
+	if ( isset( $parts[1] ) && preg_match( '/^=\s*v?(\d[\w.\-]*)\s*=\s*$/m', $parts[1], $m ) ) {
+		$found[ $s['readme_changelog'] . ' top changelog entry' ] = $m[1];
+	}
+}
+// Version strings written out in code (asset cache-busting, update-check fallbacks). Each pattern has ONE capture group; `count` is how many matches are expected.
+foreach ( (array) ( $s['version_literals'] ?? array() ) as $vl ) {
+	$n    = preg_match_all( $vl['pattern'], $read( $vl['file'] ), $mm );
+	$want = $vl['count'] ?? 1;
+	$c->ok( "{$vl['file']}: $want version literal(s) found" . ( empty( $vl['why'] ) ? '' : " ({$vl['why']})" ), $n === $want, "found $n" );
+	foreach ( $mm[1] as $k => $v ) {
+		$found[ $vl['file'] . ' literal #' . ( $k + 1 ) ] = $v;
+	}
+}
 $c->ok( 'version found in every place', count( $found ) >= 3, json_encode( $found ) );
 $c->ok( 'all version places agree', 1 === count( array_unique( $found ) ), json_encode( $found ) );
 if ( $ver ) {

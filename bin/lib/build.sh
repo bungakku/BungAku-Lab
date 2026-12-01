@@ -42,7 +42,7 @@ lab_build() {
   fi
   if [ -n "$version" ]; then php "$LAB_ROOT/php/build-version.php" "$(target_json "$t")" "$work/$slug" "$version" || die "version rewrite failed"; fi
 
-  zipname="$(php -r '$j=json_decode(file_get_contents($argv[1]),true); echo str_replace("{label}",$argv[2],$j["zip_name"]);' "$(target_json "$t")" "$label")"
+  zipname="$(php -r '$j=json_decode(file_get_contents($argv[1]),true); echo str_replace(array("{label}","{version}"),array($argv[2],preg_replace("/^v(?=[0-9])/","",$argv[2])),$j["zip_name"]);' "$(target_json "$t")" "$label")"
   if [ -n "$zip" ]; then
     # The given zip IS the artifact: keep its bytes (the static suite inspects the zip itself, and its sha256 goes into the report).
     [ "$(readlink -f "$zip")" = "$(readlink -f "$DIST_DIR/$zipname")" ] || cp -f "$zip" "$DIST_DIR/$zipname" || die "cannot copy $zip"

@@ -24,7 +24,13 @@ if ( 'theme' === $t['type'] ) {
 		fwrite( STDERR, 'plugin activation failed: ' . $r->get_error_message() . "\n" );
 		exit( 1 );
 	}
-	echo "plugin $slug active\n";
+	// A plugin is tested on WordPress's own default theme, never on whatever a previous run of a theme target left active.
+	if ( defined( 'WP_DEFAULT_THEME' ) && get_option( 'stylesheet' ) !== WP_DEFAULT_THEME && wp_get_theme( WP_DEFAULT_THEME )->exists() ) {
+		switch_theme( WP_DEFAULT_THEME );
+		delete_option( 'theme_switched' );
+		delete_option( 'theme_switch_menu_locations' );
+	}
+	echo "plugin $slug active, theme " . get_option( 'stylesheet' ) . "\n";
 }
 foreach ( $t['php']['transients'] ?? array() as $tr ) {
 	delete_transient( $tr );

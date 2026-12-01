@@ -5,7 +5,7 @@
 #   --expect-sha256 H   the published zip must be byte-identical to the artifact that passed the gate.
 #   --src DIR           compare with the lab build of this checkout (default: the lab clones the tag from target.json repo).
 . "$LAB_ROOT/bin/lib/build.sh"
-_v_zipname() { php -r '$j=json_decode(file_get_contents($argv[1]),true); echo str_replace("{label}",$argv[2],$j["zip_name"]);' "$(target_json "$1")" "$2"; }
+_v_zipname() { php -r '$j=json_decode(file_get_contents($argv[1]),true); echo str_replace(array("{label}","{version}"),array($argv[2],preg_replace("/^v(?=[0-9])/","",$argv[2])),$j["zip_name"]);' "$(target_json "$1")" "$2"; }
 lab_verify() {
   [ $# -ge 2 ] || die "usage: lab verify <target> <tag> [--zip FILE] [--src DIR] [--assets JSON] [--expect-sha256 HEX]"
   local t="$1" tag="$2"; shift 2; target_dir "$t" >/dev/null
@@ -17,7 +17,7 @@ lab_verify() {
   [ -z "$assets" ] || [ -f "$assets" ] || die "no such file: $assets"
   [ -z "$src" ] || [ -d "$src" ] || die "no such directory: $src"
   local expected url; expected="$(_v_zipname "$t" "$tag")"
-  url="$(php -r '$j=json_decode(file_get_contents($argv[1]),true); echo str_replace("{tag}",$argv[2],$j["release_url"]);' "$(target_json "$t")" "$tag")"
+  url="$(php -r '$j=json_decode(file_get_contents($argv[1]),true); echo str_replace(array("{tag}","{version}"),array($argv[2],preg_replace("/^v(?=[0-9])/","",$argv[2])),$j["release_url"]);' "$(target_json "$t")" "$tag")"
   mkstate
 
   if [ -n "$assets" ]; then

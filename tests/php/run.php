@@ -10,6 +10,7 @@ $update = in_array( '--update', $argv, true );
 $t      = lab_target( $name );
 $slug   = $t['slug'];
 $c      = new Lab_Check( 'php' );
+$c->known = $t['php']['known_defects'] ?? array();
 
 // 1. The right build is loaded
 if ( 'theme' === $t['type'] ) {
@@ -21,6 +22,7 @@ if ( 'theme' === $t['type'] ) {
 		$c->ok( "Version header equals the label ($ver)", $theme->get( 'Version' ) === $ver, $theme->get( 'Version' ) );
 	}
 	$req = $theme->get( 'RequiresPHP' );
+	$c->version = (string) $theme->get( 'Version' );
 	$c->info( 'WordPress ' . get_bloginfo( 'version' ) . ', PHP ' . PHP_VERSION . ", theme Version {$theme->get( 'Version' )}" . ( $req ? ", Requires PHP $req" : ', no Requires PHP header' ) );
 }
 
@@ -33,6 +35,7 @@ if ( 'plugin' === $t['type'] ) {
 	if ( $ver ) {
 		$c->ok( "Version header equals the label ($ver)", ( $data['Version'] ?? '' ) === $ver, $data['Version'] ?? 'no header' );
 	}
+	$c->version = $data['Version'] ?? '';
 	$c->info( 'WordPress ' . get_bloginfo( 'version' ) . ', PHP ' . PHP_VERSION . ', plugin Version ' . ( $data['Version'] ?? '?' ) );
 }
 
