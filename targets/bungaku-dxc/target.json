@@ -1,0 +1,183 @@
+{
+  "name": "bungaku-dxc",
+  "type": "plugin",
+  "runtime": "wordpress",
+  "slug": "bungaku-dxc",
+  "main": "bungaku-dxc/bungaku-dxc.php",
+  "repo": "https://github.com/bungakku/BungAku-DXC.git",
+  "release_url": "https://github.com/bungakku/BungAku-DXC/releases/download/{tag}/bungaku-dxc-{version}.zip",
+  "zip_name": "bungaku-dxc-{version}.zip",
+  "ci": {
+    "note": "The floor job is the oldest WordPress the plugin declares (readme.txt Requires at least: 5.0) on the newest PHP that still runs it (the plugin declares no Requires PHP).",
+    "pr": [
+      {
+        "php": "8.3",
+        "wp": "",
+        "browsers": "chromium"
+      }
+    ],
+    "release": [
+      {
+        "php": "8.3",
+        "wp": ""
+      },
+      {
+        "php": "8.4",
+        "wp": ""
+      },
+      {
+        "php": "8.1",
+        "wp": ""
+      },
+      {
+        "php": "8.3",
+        "wp": "trunk",
+        "experimental": true
+      },
+      {
+        "php": "7.4",
+        "wp": "",
+        "experimental": true
+      },
+      {
+        "php": "7.3",
+        "wp": "5.0",
+        "browsers": "chromium",
+        "experimental": true
+      }
+    ],
+    "canary": "release"
+  },
+  "build": {
+    "note": "The v1.2.0 asset (bungaku-dxc-1.2.0.zip) holds exactly 5 files: README.md and assets/ (the README logo) are repo-only. `lab verify` proves this mirror against the published asset.",
+    "exclude": [
+      ".git",
+      ".github",
+      ".gitignore",
+      ".distignore",
+      "README.md",
+      "assets",
+      "node_modules",
+      "*.zip",
+      "build",
+      "tests"
+    ],
+    "version_files": [
+      {
+        "file": "bungaku-dxc.php",
+        "pattern": "^\\s*\\*\\s*Version:.*",
+        "replace": " * Version:     {version}"
+      },
+      {
+        "file": "readme.txt",
+        "pattern": "^Stable tag:.*",
+        "replace": "Stable tag: {version}"
+      }
+    ]
+  },
+  "static": {
+    "main_file": "bungaku-dxc.php",
+    "version_header": "Version",
+    "readme_stable_tag": "readme.txt",
+    "readme_changelog": "readme.txt",
+    "version_literals": [
+      {
+        "file": "bungaku-dxc.php",
+        "pattern": "/(?:array\\(\\s*(?:'jquery'\\s*)?\\)|\\?\\?)\\s*,?\\s*'(\\d+\\.\\d+\\.\\d+)'/",
+        "count": 4,
+        "why": "asset cache-bust versions (3) and the update-check fallback (1); v1.1.1 fixed drift between them once"
+      }
+    ],
+    "text_domain": "bungaku-dxc",
+    "required_files": [
+      "bungaku-dxc.php",
+      "readme.txt",
+      "bungaku-dxc-editor.js",
+      "bungaku-dxc-tabs.js",
+      "bungaku-dxc.css"
+    ],
+    "forbidden_files": [
+      "README.md",
+      ".git",
+      ".github",
+      ".gitignore",
+      ".distignore",
+      "node_modules"
+    ],
+    "forbidden_content": [
+      {
+        "pattern": "biswazit\\.in",
+        "files": [
+          "*.php",
+          "*.js",
+          "*.css",
+          "*.txt"
+        ],
+        "why": "the biswazit.in domain stays purged"
+      },
+      {
+        "pattern": "Mec-Docx-Converter|mec-docx-converter|\\bmec_docx",
+        "files": [
+          "*.php"
+        ],
+        "why": "the plugin was renamed to BungAku-DXC; the old repo must not come back in code"
+      }
+    ]
+  },
+  "selftest": {
+    "php_file": "bungaku-dxc.php"
+  },
+  "php": {
+    "prefix_regex": "^bungaku_dxc_",
+    "customizer": false,
+    "checks": [
+      "checks/plugin.php",
+      "checks/updater.php"
+    ],
+    "mod_prefix": "bungaku_dxc_",
+    "core_mods": [],
+    "transients": [
+      "bungaku_dxc_github_release"
+    ],
+    "known_defects": {
+      "updater-folder": {
+        "enforce_from": "1.2.1",
+        "note": "an update installed from the GitHub zipball must land in bungaku-dxc/ and leave no other folder; the next release must fix it"
+      }
+    }
+  },
+  "setup": "setup.php",
+  "states": {
+    "ltr": {
+      "front": "posts"
+    }
+  },
+  "pages": {
+    "home": {
+      "path": "/"
+    },
+    "single": {
+      "path": "/?p={post}"
+    },
+    "page": {
+      "path": "/?page_id={page}"
+    }
+  },
+  "normalise": {
+    "strip_lines": [],
+    "replace": []
+  },
+  "axe": {
+    "scope": "",
+    "widths": [
+      360,
+      1280
+    ],
+    "pages": [],
+    "note": "The plugin prints nothing on the front end, so a front-end page audit only tests the default theme (on WordPress 5.0, Twenty Nineteen fails link-name). The plugin's own markup is audited in the meta box (targets/bungaku-dxc/specs/meta-box.spec.js).",
+    "fail_impacts": [
+      "serious",
+      "critical"
+    ]
+  }
+}

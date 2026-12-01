@@ -46,8 +46,30 @@ class Lab_Check {
 	public $pass = 0;
 	public $fail = 0;
 	public $warn = 0;
+	/** Version of the build under test (set by the suite); decides when a known defect starts to fail. */
+	public $version = '';
+	/** Known defects from target.json (php.known_defects): id => { enforce_from, note }. */
+	public $known = array();
 	public function __construct( $suite ) {
 		$this->suite = $suite;
+	}
+	/**
+	 * A check for a defect that is already shipped. Until the build's version reaches `enforce_from` it is a WARN that names the
+	 * defect; from that version on it is an ordinary FAIL, so the next release cannot go out with it. A passing check is a PASS.
+	 * Without an entry in `known_defects` it behaves like ok().
+	 */
+	public function known( $id, $name, $cond, $detail = '' ) {
+		$k = $this->known[ $id ] ?? null;
+		if ( $cond || ! $k ) {
+			return $this->ok( $name, $cond, $detail );
+		}
+		$from = (string) ( $k['enforce_from'] ?? '' );
+		if ( '' !== $from && '' !== $this->version && version_compare( $this->version, $from, '<' ) ) {
+			++$this->warn;
+			echo "  WARN $name :: KNOWN DEFECT $id (shipped, fails from $from on" . ( empty( $k['note'] ) ? '' : ": {$k['note']}" ) . ')' . ( '' !== $detail ? " :: $detail" : '' ) . "\n";
+			return false;
+		}
+		return $this->ok( $name, false, "known defect $id is enforced from $from, this build is {$this->version}" . ( '' !== $detail ? " :: $detail" : '' ) );
 	}
 	public function ok( $name, $cond, $detail = '' ) {
 		if ( $cond ) {

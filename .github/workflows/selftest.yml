@@ -32,12 +32,16 @@ on:
         description: Previous BungAku-Theme release (base of the parity suite)
         default: v1.7.99
       suite:
-        description: gate = the gate and verify checks; release = the release workflow in a throwaway release of this repository
+        description: gate = the theme's gate and verify checks; release = the release workflow in a throwaway release of this repository; dxc = the BungAku-DXC cases (planted faults, the enforced updater defect, the published asset)
         type: choice
         options:
           - gate
           - release
+          - dxc
         default: gate
+      dxc-tag:
+        description: DXC suite. Published BungAku-DXC release to use
+        default: v1.2.0
       fault:
         description: Release suite. none = the real zip, static = a wrong text domain planted in the zip
         type: choice
@@ -78,6 +82,7 @@ jobs:
       tag: ${{ steps.p.outputs.tag }}
       base: ${{ steps.p.outputs.base }}
       fault: ${{ steps.p.outputs.fault }}
+      dxc: ${{ steps.p.outputs.dxc }}
     steps:
       - id: p
         env:
@@ -88,18 +93,19 @@ jobs:
           FAULT: ${{ inputs.fault }}
         run: |
           if [ "$EVENT" = push ]; then   # a pushed tag selftest-push-<n>: the release suite with a faulty zip, enforced
-            release=true; tag=v1.8.0; base=v1.7.99; fault=static
+            release=true; dxc=false; tag=v1.8.0; base=v1.7.99; fault=static
           else
             release=false; [ "$SUITE" = release ] && release=true
+            dxc=false; [ "$SUITE" = dxc ] && dxc=true
             tag="$TAG"; base="$BASE"; fault="${FAULT:-none}"
           fi
-          { echo "release=$release"; echo "tag=$tag"; echo "base=$base"; echo "fault=$fault"; } >> "$GITHUB_OUTPUT"
+          { echo "release=$release"; echo "dxc=$dxc"; echo "tag=$tag"; echo "base=$base"; echo "fault=$fault"; } >> "$GITHUB_OUTPUT"
           echo "event=$EVENT release-suite=$release tag=$tag base=$base fault=$fault"
 
   artifacts:
     name: build good and faulty zips
     needs: plan
-    if: ${{ needs.plan.outputs.release == 'false' }}
+    if: ${{ needs.plan.outputs.release == 'false' && needs.plan.outputs.dxc == 'false' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Check out the theme at the tag
@@ -210,6 +216,144 @@ jobs:
       source-repository: bungakku/BungAku-Theme
       expect-failure: true
       expect-message: is not the artifact that passed the gate
+
+  # ---- DXC suite --------------------------------------------------------------------------------------------------------
+  # BungAku-DXC at a published tag: the real zip must pass; each planted fault must fail the suite that is meant to catch it;
+  # the updater defect must fail from the enforced version on and pass once it is fixed; the published asset must verify.
+  dxc-artifacts:
+    name: dxc / build the good and the planted zips
+    needs: plan
+    if: ${{ needs.plan.outputs.dxc == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out the lab (the updater fix snippet)
+        uses: actions/checkout@v4
+        with:
+          path: lab
+      - name: Check out BungAku-DXC at the tag
+        uses: actions/checkout@v4
+        with:
+          repository: bungakku/BungAku-DXC
+          ref: ${{ inputs.dxc-tag }}
+          path: dxc
+      - name: Build the zip like the target's build rules
+        env:
+          TAG: ${{ inputs.dxc-tag }}
+        run: |
+          number="${TAG#v}"
+          mkdir -p build/bungaku-dxc out/good out/stale out/extra out/defect out/fixed
+          rsync -a \
+            --exclude='.git' --exclude='.github' --exclude='.gitignore' --exclude='.distignore' \
+            --exclude='README.md' --exclude='assets' --exclude='node_modules' --exclude='*.zip' \
+            --exclude='build' --exclude='tests' \
+            dxc/ build/bungaku-dxc/
+          sed -i "s/^ \* Version:.*/ * Version:     ${number}/" build/bungaku-dxc/bungaku-dxc.php
+          sed -i "s/^Stable tag:.*/Stable tag: ${number}/" build/bungaku-dxc/readme.txt
+          (cd build && zip -rq "../out/good/bungaku-dxc-${number}.zip" bungaku-dxc)
+      - name: Plant the faults
+        env:
+          TAG: ${{ inputs.dxc-tag }}
+        run: |
+          number="${TAG#v}"; cd out
+          fresh() { rm -rf "$1"; mkdir "$1"; unzip -q "good/bungaku-dxc-${number}.zip" -d "$1"; }
+          # one cache-bust version left behind (static must fail)
+          fresh x; sed -i "0,/'${number}'/s//'0.0.1'/" x/bungaku-dxc/bungaku-dxc.php
+          (cd x && zip -rq "../stale/bungaku-dxc-${number}.zip" bungaku-dxc)
+          # one extra file (drift must fail)
+          fresh x; printf 'x\n' > x/bungaku-dxc/selftest-extra.txt
+          (cd x && zip -rq "../extra/bungaku-dxc-${number}.zip" bungaku-dxc)
+          # a later release that moved every version string and still has the updater defect (php must fail), and the same with the fix
+          fresh x; sed -i "s/${number}/99.0.0/g" x/bungaku-dxc/bungaku-dxc.php x/bungaku-dxc/readme.txt
+          (cd x && zip -rq "../defect/bungaku-dxc-99.0.0.zip" bungaku-dxc)
+          cat ../lab/targets/bungaku-dxc/updater-fix.php.txt >> x/bungaku-dxc/bungaku-dxc.php
+          (cd x && zip -rq "../fixed/bungaku-dxc-99.0.0.zip" bungaku-dxc)
+          find . -name '*.zip' | sort
+      - uses: actions/upload-artifact@v4
+        with: { name: dxc-good, path: out/good, retention-days: 3 }
+      - uses: actions/upload-artifact@v4
+        with: { name: dxc-stale, path: out/stale, retention-days: 3 }
+      - uses: actions/upload-artifact@v4
+        with: { name: dxc-extra, path: out/extra, retention-days: 3 }
+      - uses: actions/upload-artifact@v4
+        with: { name: dxc-defect, path: out/defect, retention-days: 3 }
+      - uses: actions/upload-artifact@v4
+        with: { name: dxc-fixed, path: out/fixed, retention-days: 3 }
+
+  dxc-good:
+    name: dxc / gate passes on the real zip
+    needs: dxc-artifacts
+    uses: ./.github/workflows/check.yml
+    with:
+      target: bungaku-dxc
+      mode: pr
+      checkout: true
+      source-repository: bungakku/BungAku-DXC
+      source-ref: ${{ inputs.dxc-tag }}
+      ref: ${{ inputs.dxc-tag }}
+      zip-artifact: dxc-good
+      report-name: dxc-good
+
+  dxc-stale:
+    name: dxc / gate rejects a stale version literal
+    needs: dxc-artifacts
+    uses: ./.github/workflows/check.yml
+    with:
+      target: bungaku-dxc
+      mode: pr
+      checkout: true
+      source-repository: bungakku/BungAku-DXC
+      source-ref: ${{ inputs.dxc-tag }}
+      ref: ${{ inputs.dxc-tag }}
+      zip-artifact: dxc-stale
+      report-name: dxc-stale
+      expect-failure: static
+
+  dxc-extra:
+    name: dxc / gate rejects a zip that differs from its source
+    needs: dxc-artifacts
+    uses: ./.github/workflows/check.yml
+    with:
+      target: bungaku-dxc
+      mode: pr
+      checkout: true
+      source-repository: bungakku/BungAku-DXC
+      source-ref: ${{ inputs.dxc-tag }}
+      ref: ${{ inputs.dxc-tag }}
+      zip-artifact: dxc-extra
+      report-name: dxc-extra
+      expect-failure: drift
+
+  dxc-defect:
+    name: dxc / gate rejects the updater defect from the enforced version on
+    needs: dxc-artifacts
+    uses: ./.github/workflows/check.yml
+    with:
+      target: bungaku-dxc
+      mode: pr
+      ref: v99.0.0
+      zip-artifact: dxc-defect
+      report-name: dxc-defect
+      expect-failure: php
+
+  dxc-fixed:
+    name: dxc / gate passes once the updater is fixed
+    needs: dxc-artifacts
+    uses: ./.github/workflows/check.yml
+    with:
+      target: bungaku-dxc
+      mode: pr
+      ref: v99.0.0
+      zip-artifact: dxc-fixed
+      report-name: dxc-fixed
+
+  dxc-verify:
+    name: dxc / verification passes on the published release
+    needs: dxc-artifacts
+    uses: ./.github/workflows/verify.yml
+    with:
+      target: bungaku-dxc
+      tag: ${{ inputs.dxc-tag }}
+      source-repository: bungakku/BungAku-DXC
 
   # ---- release suite ----------------------------------------------------------------------------------------------------
 

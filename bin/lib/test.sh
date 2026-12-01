@@ -1,7 +1,7 @@
 # lab test <static|php|browser|parity|all> <target> [options]
 . "$LAB_ROOT/bin/lib/svc.sh"; . "$LAB_ROOT/bin/lib/up.sh"; . "$LAB_ROOT/bin/lib/use.sh"; . "$LAB_ROOT/bin/lib/build.sh"
 
-_t_zip()  { php -r '$j=json_decode(file_get_contents($argv[1]),true); echo str_replace("{label}",$argv[2],$j["zip_name"]);' "$(target_json "$1")" "$2"; }
+_t_zip()  { php -r '$j=json_decode(file_get_contents($argv[1]),true); echo str_replace(array("{label}","{version}"),array($argv[2],preg_replace("/^v(?=[0-9])/","",$argv[2])),$j["zip_name"]);' "$(target_json "$1")" "$2"; }
 _t_states() { php -r '$j=json_decode(file_get_contents($argv[1]),true); echo implode(" ",array_keys($j["states"]));' "$(target_json "$1")"; }
 _is_ref()  { [[ "$1" =~ ^v?[0-9]+\.[0-9]+ ]]; }
 
