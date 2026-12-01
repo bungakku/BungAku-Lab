@@ -147,13 +147,20 @@ return function ( Lab_Check $c, $t ) {
 		$stray = array_values( array_diff( $now, $before_dirs ) );
 		$gone  = array_values( array_diff( $before_dirs, $now ) );
 		$have  = is_file( WP_PLUGIN_DIR . '/' . $main ) ? get_plugin_data( WP_PLUGIN_DIR . '/' . $main, false, false )['Version'] : 'missing';
-		$c->ok( 'Plugin_Upgrader::upgrade() reports success', true === $res, ( $why ? $why->get_error_code() . ': ' . $why->get_error_message() : var_export( $res, true ) ) . ( true === $res ? '' : ' | upgrader said: ' . implode( ' > ', array_map( 'wp_strip_all_tags', $skin->get_upgrade_messages() ) ) ) );
-		$c->known(
-			'updater-folder',
-			"an update from the GitHub zipball lands in $slug/ with the new version and leaves no other folder",
-			'999.0.0' === $have && ! $stray && ! $gone,
-			"$main is $have; new folders: " . ( $stray ? implode( ',', $stray ) : 'none' ) . '; folders that vanished: ' . ( $gone ? implode( ',', $gone ) : 'none' )
-		);
+		// An experimental job on an old WordPress may be unable to unpack the lab's own generated package (measured on 5.0: "package contains no files").
+		// That says nothing about the plugin, so it is a visible WARN there; in every other job it stays a FAIL, so the known-defect gate cannot be skipped in a job that decides.
+		$unpack = $why && in_array( $why->get_error_code(), array( 'incompatible_archive', 'incompatible_archive_empty' ), true ) && 'true' === getenv( 'LAB_EXPERIMENTAL' );
+		if ( $unpack ) {
+			$c->warn( 'Plugin_Upgrader run on this WordPress', false, 'inconclusive: this WordPress could not unpack the lab package (' . $why->get_error_code() . ': ' . $why->get_error_message() . '); the other jobs run this check' );
+		} else {
+			$c->ok( 'Plugin_Upgrader::upgrade() reports success', true === $res, ( $why ? $why->get_error_code() . ': ' . $why->get_error_message() : var_export( $res, true ) ) . ( true === $res ? '' : ' | upgrader said: ' . implode( ' > ', array_map( 'wp_strip_all_tags', $skin->get_upgrade_messages() ) ) ) );
+			$c->known(
+				'updater-folder',
+				"an update from the GitHub zipball lands in $slug/ with the new version and leaves no other folder",
+				'999.0.0' === $have && ! $stray && ! $gone,
+				"$main is $have; new folders: " . ( $stray ? implode( ',', $stray ) : 'none' ) . '; folders that vanished: ' . ( $gone ? implode( ',', $gone ) : 'none' )
+			);
+		}
 	} finally {
 		$restore();
 		remove_filter( 'pre_http_request', $mock, 10 );
