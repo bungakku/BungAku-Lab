@@ -115,13 +115,18 @@ return function ( Lab_Check $c, $t ) {
 
 		$mode = 'ok';
 		set_site_transient( 'update_plugins', $run() );
-		add_filter( 'upgrader_pre_download', function ( $r, $package ) use ( $zipball, $zip, $tmp ) {
-			if ( $package !== $zipball ) {
-				return $r;
+		// The package goes through core's own download_url() path: the zipball URL answers with the zip, nothing else is intercepted.
+		$serve = function ( $pre, $args, $url ) use ( $zipball, $zip ) {
+			if ( $url !== $zipball ) {
+				return $pre;
 			}
-			copy( $zip, "$tmp/download.zip" );
-			return "$tmp/download.zip";
-		}, 10, 2 );
+			$to = $args['filename'] ?? '';
+			if ( $to ) {
+				copy( $zip, $to );
+			}
+			return array( 'headers' => array(), 'response' => array( 'code' => 200, 'message' => 'OK' ), 'cookies' => array(), 'filename' => $to ? $to : null, 'body' => $to ? '' : file_get_contents( $zip ) );
+		};
+		add_filter( 'pre_http_request', $serve, 10, 3 );
 		unlink( $link );                       // the upgrade deletes the plugin folder: it must be a real copy, never the symlink
 		copy_dir( $src, $link );
 		// Core asks wordpress.org for new versions after every upgrade; the lab blocks that traffic, so keep those three out of the run.
@@ -152,6 +157,9 @@ return function ( Lab_Check $c, $t ) {
 	} finally {
 		$restore();
 		remove_filter( 'pre_http_request', $mock, 10 );
+		if ( isset( $serve ) ) {
+			remove_filter( 'pre_http_request', $serve, 10 );
+		}
 		$clear();
 	}
 };

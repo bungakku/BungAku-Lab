@@ -197,6 +197,7 @@ It is a throw-away test site, configured for repeatable results:
 * Cron, automatic updates and outgoing HTTP requests are off. `wp_mail()` reports success without sending (mu-plugin `lab-mail`).
 * The site listens on loopback only (Docker: published on localhost). An mu-plugin (`lab-autologin`) lets the tests log in as admin with a secret token, only from 127.0.0.1 / ::1. Never expose this site to a network.
 * RTL is forced per request with the cookie `lab_rtl=1` (mu-plugin `lab-rtl`); no language pack is needed.
+* The classic editor is forced per request with the cookie `lab_classic=1` (mu-plugin `lab-classic-editor`); the wordpress.org update checks get an empty, valid answer instead of a blocked request (mu-plugin `lab-update-checks`).
 * The web server runs with `realpath_cache_size=0` and opcache off because `lab use` swaps the theme symlink at run time.
 
 ---
@@ -206,7 +207,7 @@ It is a throw-away test site, configured for repeatable results:
 ```
 bin/lab, bin/lib/*.sh      the command line (bash)
 php/                       helpers that load WordPress: install, seed, use, state, config, router
-mu-plugins/                autologin, rtl, mail (linked into the test site)
+mu-plugins/                autologin, rtl, mail, classic-editor, update-checks (linked into the test site)
 seed/                      demo content and the test logo
 tests/static  tests/php  tests/parity  tests/browser    the suites; browser/lib.js is shared by specs
 targets/<name>/            one folder per project under test (target.json, setup.php, checks/, specs/)
@@ -329,6 +330,7 @@ The lab does not force one test set on every project. `suites` are generic (stat
 * `targets/<name>/checks/*.php`: in-WordPress checks, listed in `target.json` under `php.checks`.
 * `targets/<name>/specs/*.spec.js`: Playwright specs, run in addition to `tests/browser/generic/`.
 * `targets/<name>/setup.php`: menus, widgets and options that make a state repeatable.
+* `targets/<name>/selftest.sh`: optional, extra planted faults for `bin/lab selftest` (see `targets/README.md`, plugin targets).
 * `expected/<name>/`: committed snapshots (settings inventory, parity allow files).
 * `target.json`: forbidden content, required headers, the text domain, the `ci` matrix.
 

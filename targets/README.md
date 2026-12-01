@@ -22,3 +22,13 @@ Add a target in six steps:
 
 Targets for plugins use `"type": "plugin"` and `"main": "<slug>/<slug>.php"`; `bin/lab use` then links the build into
 `wp-content/plugins/` and activates it.
+
+## Plugin targets: what is different
+
+* The plugin runs under `WP_DEFAULT_THEME` (`bin/lab use` switches to it after activating the plugin), so a front-end page test audits that theme, not the plugin: a plugin with no front end sets `axe.pages` to `[]`.
+* `zip_name` and `release_url` accept `{version}` (the tag without its leading `v`) next to `{label}` and `{tag}`, for releases such as `bungaku-dxc-1.2.0.zip` under tag `v1.2.0`.
+* `static.version_literals` (`[{file, pattern, count}]`) lists version numbers that live in code, such as an asset version passed to `wp_enqueue_*`: `pattern` has one capture group, `count` is how many matches are expected, and every match must equal the plugin version. `static.readme_changelog` checks that the first `= x.y.z =` entry after `== Changelog ==` in `readme.txt` is that version.
+* `php.known_defects` (`{id: {enforce_from, note}}`) turns a defect found in a shipped release into a WARN until the build's version reaches `enforce_from`, and a FAIL from then on. A check declares it with `$c->known( id, name, condition, detail )`. The release that must fix it cannot ship without the fix.
+* `targets/<name>/selftest.sh` may define `lab_target_selftest <target> <good-label>`: `bin/lab selftest` sources it and runs it after the generic planted faults (BungAku-DXC plants a stale version literal, an extra file and the updater defect).
+* `mu-plugins/lab-classic-editor.php` (cookie `lab_classic=1` forces the classic editor) and `mu-plugins/lab-update-checks.php` (answers the wordpress.org update checks with empty, valid responses) exist for plugin specs and the real `Plugin_Upgrader` run.
+
