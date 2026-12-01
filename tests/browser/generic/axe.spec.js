@@ -24,13 +24,15 @@ for (const name of cfg.pages) {
     if (cfg.scope) {
       test(`axe ${name} ${w}px in ${cfg.scope}: no violations`, async ({ page }) => {
         const res = await run(page, byName[name].path, w, cfg.scope);
-        expect(res.v.map((x) => x.text), 'accessibility violations').toEqual([]);
+        const found = res.v.map((x) => x.text);
+        expect(found, `accessibility violations: ${found.join(' | ')}`).toEqual([]);
         expect(res.passes, 'axe actually ran rules').toBeGreaterThan(5);
       });
     }
     test(`axe ${name} ${w}px whole page: no ${cfg.fail_impacts.join('/')} violations`, async ({ page }, info) => {
       const res = await run(page, byName[name].path, w, null);
-      expect(res.v.filter((x) => cfg.fail_impacts.includes(x.impact)).map((x) => x.text), 'blocking violations').toEqual([]);
+      const blocking = res.v.filter((x) => cfg.fail_impacts.includes(x.impact)).map((x) => x.text);
+      expect(blocking, `blocking violations: ${blocking.join(' | ')}`).toEqual([]);
       for (const x of res.v.filter((y) => !cfg.fail_impacts.includes(y.impact))) info.annotations.push({ type: 'advisory', description: x.text });
     });
   }

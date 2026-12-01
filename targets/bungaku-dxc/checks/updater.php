@@ -129,8 +129,11 @@ return function ( Lab_Check $c, $t ) {
 		foreach ( $after as $fn ) {
 			remove_action( 'upgrader_process_complete', $fn, 10 );
 		}
-		$up  = new Plugin_Upgrader( new Automatic_Upgrader_Skin() );
-		$res = $up->upgrade( $main, array( 'clear_update_cache' => false ) );
+		$skin = new Automatic_Upgrader_Skin();
+		$up   = new Plugin_Upgrader( $skin );
+		$res  = $up->upgrade( $main, array( 'clear_update_cache' => false ) );
+		// upgrade() returns NULL when the run stopped on an error before the install step; the skin keeps the reason.
+		$why = is_wp_error( $res ) ? $res : ( is_wp_error( $skin->result ) ? $skin->result : null );
 		foreach ( $after as $fn ) {
 			add_action( 'upgrader_process_complete', $fn, 10, 0 );
 		}
@@ -139,7 +142,7 @@ return function ( Lab_Check $c, $t ) {
 		$stray = array_values( array_diff( $now, $before_dirs ) );
 		$gone  = array_values( array_diff( $before_dirs, $now ) );
 		$have  = is_file( WP_PLUGIN_DIR . '/' . $main ) ? get_plugin_data( WP_PLUGIN_DIR . '/' . $main, false, false )['Version'] : 'missing';
-		$c->ok( 'Plugin_Upgrader::upgrade() reports success', true === $res, is_wp_error( $res ) ? $res->get_error_message() : var_export( $res, true ) );
+		$c->ok( 'Plugin_Upgrader::upgrade() reports success', true === $res, $why ? $why->get_error_code() . ': ' . $why->get_error_message() : var_export( $res, true ) );
 		$c->known(
 			'updater-folder',
 			"an update from the GitHub zipball lands in $slug/ with the new version and leaves no other folder",

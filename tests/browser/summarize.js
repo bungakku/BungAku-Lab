@@ -21,10 +21,12 @@ const walk = (suite, trail) => {
         continue;
       }
       fail++;
-      const lines = ((r.error && r.error.message) || 'failed').replace(/\u001b\[[0-9;]*m/g, '').split('\n').map((l) => l.trim()).filter(Boolean);
-      // First line plus the Expected/Received pair, so a CI log alone shows what differed.
+      const all = [r.error, ...(r.errors || [])].filter(Boolean).map((e) => e.message || '').join('\n');
+      const lines = (all || 'failed').replace(/\u001b\[[0-9;]*m/g, '').split('\n').map((l) => l.trim()).filter(Boolean);
+      // First line, the Expected/Received pair and, for a timeout, the action that hung with its call log, so a CI log alone shows what differed.
       const detail = lines.filter((l) => /^(Expected|Received)\b/.test(l)).join(' ');
-      const msg = lines[0] + (detail ? ` | ${detail}` : '');
+      const hung = [...new Set(lines.filter((l) => /^(Error: )?(locator|page|frame)\.\w+:/.test(l) || /^- (waiting|element|<|retrying|scrolling)/.test(l)))].slice(0, 6).map((l) => l.slice(0, 140));
+      const msg = lines[0] + (detail ? ` | ${detail}` : '') + (hung.length ? ` | ${hung.join(' / ')}` : '');
       console.log(`  FAIL [${t.projectName}] ${[...trail, spec.title].join(' > ')} :: ${msg}`);
     }
   }

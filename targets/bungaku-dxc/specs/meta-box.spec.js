@@ -12,6 +12,9 @@ const make = (name, ...args) => {
   execFileSync('php', [path.join(ROOT, 'targets', 'bungaku-dxc', 'fixtures', 'make-docx.php'), f, ...args]);
   return f;
 };
+// A click that can never land (covered, hidden) must fail in seconds with its call log, not hang until the 90 s test timeout.
+test.use({ actionTimeout: 20_000 });
+
 const sample = make('sample.docx');
 const notDocx = make('not-a-document.docx', 'plain');
 
@@ -27,14 +30,29 @@ const open = async (page, to) => {
     try { if (window.wp.data.select('core/edit-post').isFeatureActive('welcomeGuide')) window.wp.data.dispatch('core/edit-post').toggleFeature('welcomeGuide'); } catch (e) { /* newer WordPress */ }
   });
   await page.keyboard.press('Escape');
+  // A new page also gets a "Choose a pattern" modal once the editor has loaded its patterns; it covers the page and swallows clicks.
+  // Close modals one after the other until none appears within a moment.
+  if (await page.locator('body.block-editor-page').count()) {
+    const overlay = page.locator('.components-modal__screen-overlay');
+    for (let i = 0; i < 3; i++) {
+      if (!(await overlay.first().waitFor({ state: 'visible', timeout: i ? 1_500 : 4_000 }).then(() => true, () => false))) break;
+      await page.keyboard.press('Escape');
+      await expect(overlay).toHaveCount(0, { timeout: 3_000 }).catch(() => page.locator('.components-modal__header button[aria-label^="Close"]').first().click());
+      await expect(overlay).toHaveCount(0, { timeout: 5_000 });
+    }
+  }
 };
 // Since WordPress 6 the block editor keeps its legacy meta boxes behind a collapsed "Meta Boxes" bar at the bottom; older versions show them.
+// Whether the bar is open is a user preference that parallel tests also write, and a slow browser applies it after the first paint,
+// so the bar is never trusted after one look: give the state a moment, toggle only while the uploader is hidden, look again, up to three times.
 const reveal = async (page) => {
   const uploader = page.locator('#bungaku-dxc-uploader');
+  const bar = page.getByRole('button', { name: 'Meta Boxes' });
   await expect(page.locator('#bungaku_dxc')).toBeAttached({ timeout: 30_000 });
-  if (!(await uploader.isVisible())) {
-    const bar = page.getByRole('button', { name: 'Meta Boxes' });
+  for (let i = 0; i < 3; i++) {
+    if (await uploader.waitFor({ state: 'visible', timeout: 3_000 }).then(() => true, () => false)) break;
     if (await bar.count()) await bar.first().press('Enter'); // a "Drag to resize" separator sits over the middle of the bar, so click-by-center is intercepted
+    if (await uploader.waitFor({ state: 'visible', timeout: 5_000 }).then(() => true, () => false)) break;
   }
   await expect(uploader).toBeVisible({ timeout: 15_000 });
 };
