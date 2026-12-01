@@ -142,7 +142,7 @@ return function ( Lab_Check $c, $t ) {
 		$stray = array_values( array_diff( $now, $before_dirs ) );
 		$gone  = array_values( array_diff( $before_dirs, $now ) );
 		$have  = is_file( WP_PLUGIN_DIR . '/' . $main ) ? get_plugin_data( WP_PLUGIN_DIR . '/' . $main, false, false )['Version'] : 'missing';
-		$c->ok( 'Plugin_Upgrader::upgrade() reports success', true === $res, $why ? $why->get_error_code() . ': ' . $why->get_error_message() : var_export( $res, true ) );
+		$c->ok( 'Plugin_Upgrader::upgrade() reports success', true === $res, ( $why ? $why->get_error_code() . ': ' . $why->get_error_message() : var_export( $res, true ) ) . ( true === $res ? '' : ' | upgrader said: ' . implode( ' > ', array_map( 'wp_strip_all_tags', $skin->get_upgrade_messages() ) ) ) );
 		$c->known(
 			'updater-folder',
 			"an update from the GitHub zipball lands in $slug/ with the new version and leaves no other folder",

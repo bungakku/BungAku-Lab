@@ -173,9 +173,8 @@
       360,
       1280
     ],
-    "pages": [
-      "home"
-    ],
+    "pages": [],
+    "note": "The plugin prints nothing on the front end, so a front-end page audit only tests the default theme (on WordPress 5.0, Twenty Nineteen fails link-name). The plugin's own markup is audited in the meta box (targets/bungaku-dxc/specs/meta-box.spec.js).",
     "fail_impacts": [
       "serious",
       "critical"
